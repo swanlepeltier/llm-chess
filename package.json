@@ -1,0 +1,32 @@
+{
+  "name": "llm-chess",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Play chess against LLMs — or watch two models fight. Any OpenAI-compatible endpoint.",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/swanlepeltier/llm-chess.git"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "kb:build": "node scripts/build-kb.mjs"
+  },
+  "dependencies": {
+    "chess.js": "1.4.0",
+    "next": "16.4.6",
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "24.10.1",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.4",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3"
+  }
+}
