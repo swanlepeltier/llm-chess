@@ -1,0 +1,172 @@
+@import "tailwindcss";
+
+/* Class-based dark mode (the theme provider toggles `.dark` on <html>). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #f4f5f7;
+  --bg-glow: radial-gradient(1200px 600px at 12% -10%, #e6e7ff 0%, transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, #e7f4ff 0%, transparent 55%);
+  --surface: #ffffff;
+  --surface-2: #f7f8fa;
+  --surface-3: #eceef2;
+  --border: rgb(9 12 20 / 0.08);
+  --border-strong: rgb(9 12 20 / 0.16);
+  --ink: #0b0e16;
+  --ink-soft: #38404f;
+  --muted: #626a79;
+  --accent: #5b5bd6;
+  --accent-ink: #ffffff;
+  --accent-soft: rgb(91 91 214 / 0.1);
+  --good: #15803d;
+  --bad: #dc2626;
+  --warn: #b45309;
+  --board-light: #e6ebe9;
+  --board-dark: #8fa3ad;
+  --board-last: rgb(91 91 214 / 0.26);
+  --board-hint: rgb(12 20 30 / 0.22);
+  --shadow-card: 0 1px 2px rgb(9 12 20 / 0.04), 0 14px 40px -18px rgb(9 12 20 / 0.22);
+  --shadow-pop: 0 24px 60px -20px rgb(9 12 20 / 0.35);
+}
+
+.dark {
+  --bg: #07080b;
+  --bg-glow: radial-gradient(1100px 520px at 8% -12%, #191a3f 0%, transparent 62%),
+    radial-gradient(900px 500px at 100% 0%, #0d2a33 0%, transparent 55%);
+  --surface: #0e1016;
+  --surface-2: #12151c;
+  --surface-3: #191d26;
+  --border: rgb(255 255 255 / 0.07);
+  --border-strong: rgb(255 255 255 / 0.16);
+  --ink: #f3f5f9;
+  --ink-soft: #cbd2dd;
+  --muted: #a6afbe;
+  --accent: #8b8bff;
+  --accent-ink: #0b0b1a;
+  --accent-soft: rgb(139 139 255 / 0.14);
+  --good: #4ade80;
+  --bad: #f87171;
+  --warn: #fbbf24;
+  --board-light: #cfd9de;
+  --board-dark: #78919e;
+  --board-last: rgb(139 139 255 / 0.34);
+  --board-hint: rgb(6 10 16 / 0.34);
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 0.04), 0 20px 50px -24px rgb(0 0 0 / 0.8);
+  --shadow-pop: 0 30px 80px -24px rgb(0 0 0 / 0.85);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-good: var(--good);
+  --color-bad: var(--bad);
+  --color-warn: var(--warn);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, "SF Mono", Menlo, monospace;
+  --radius-4xl: 2rem;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background-color: var(--bg);
+  background-image: var(--bg-glow);
+  background-attachment: fixed;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Slim, theme-aware scrollbars. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+.shimmer {
+  background: linear-gradient(90deg, var(--surface-2) 20%, var(--surface-3) 40%, var(--surface-2) 60%);
+  background-size: 200% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.rise {
+  animation: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.breathe {
+  animation: breathe 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmer,
+  .rise,
+  .breathe {
+    animation: none;
+  }
+}
