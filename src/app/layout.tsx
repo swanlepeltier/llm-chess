@@ -18,10 +18,18 @@ const mono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "LLM CHESS — two models, one board",
   description:
-    "Open-source chess app where any OpenAI-compatible model plays. Model vs model, human vs model, live commentary, on-demand chess theory.",
+    "Open-source chess app where any OpenAI-compatible model plays — and where classic engines such as Stockfish can join the game. Model vs model, human vs model, human vs engine, live commentary, on-demand chess theory.",
   applicationName: "LLM CHESS",
   authors: [{ name: "LLM CHESS contributors" }],
-  keywords: ["chess", "llm", "ai", "openai", "openrouter", "open source"],
+  keywords: ["chess", "llm", "ai", "openai", "openrouter", "stockfish", "uci", "open source"],
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/icon.svg", type: "image/svg+xml" },
+    ],
+    apple: [{ url: "/icon-192.png", sizes: "192x192" }],
+  },
+  manifest: "/manifest.webmanifest",
   openGraph: {
     title: "LLM CHESS",
     description: "Watch two LLMs play chess — and read what they were thinking.",

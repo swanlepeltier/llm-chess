@@ -1,15 +1,16 @@
 # LLM CHESS
 
 **Two models. One board.** An open-source chess app where any OpenAI-compatible
-LLM sits down and plays — against another model, or against you — and explains
-every move in a live commentary panel.
+LLM sits down and plays — against another model, against Stockfish, or against
+you — and explains every move in a live commentary panel.
 
 > GPL-3.0 · Next.js 16 · TypeScript · Tailwind CSS 4 · chess.js
 
-![LLM CHESS — light theme](docs/screenshots/light.png)
+![LLM CHESS — two engines playing, with evaluation lines](docs/screenshots/light.png)
 
 <p align="center">
-  <img src="docs/screenshots/dark.png" alt="LLM CHESS — dark theme" width="100%" />
+  <img src="docs/screenshots/dark.png" alt="LLM CHESS — dark theme" width="49%" />
+  <img src="docs/screenshots/engines.png" alt="LLM CHESS — engines panel" width="49%" />
 </p>
 
 ## Why this exists
@@ -31,15 +32,22 @@ legal move. LLM CHESS does the opposite:
 
 ## Features
 
-- ♟ **Model vs model** or **human vs model** (or two humans on one screen).
+- ♟ **Model vs model**, **human vs model**, **human vs engine**, or two humans on
+  one screen.
 - 🔌 **Any OpenAI-compatible endpoint**: OpenAI, OpenRouter, Groq, Together,
   Fireworks, vLLM, Ollama, LM Studio, a company gateway…
+- 🔎 **Searchable model picker**: the dropdown lists what your endpoint exposes
+  and filters as you type — click, type three letters, Enter.
+- 🧠 **Classic engines side by side with the models**: Stockfish, Viridithas,
+  ShashChess, Fairy-Stockfish — downloaded on demand (never vendored), with
+  time control, Elo limiting, threads and hash.
 - 🎛 **Per-player configuration**: model, thinking effort, temperature, max
   tokens, commentary language, theory access, opening-book access.
 - 📚 **On-demand chess theory**: full-text search + read over an external
   markdown corpus, plus the Lichess masters opening database.
 - 💬 **Live commentary**: one bubble per move with the idea behind it, the
-  reasoning channel (collapsible) and the lookups that were made.
+  reasoning channel (collapsible), the lookups that were made — or, for an
+  engine, its depth, evaluation and principal variation.
 - 🎨 **Modern, quiet UI**: rounded surfaces, light and dark theme, French and
   English interface, fully responsive.
 - 🧾 **Clean code**: typed end to end, documented modules, no UI framework
@@ -70,9 +78,13 @@ The key is stored in your browser's `localStorage` and forwarded by the local
 proxy — it never touches a third-party server other than the endpoint you chose.
 For a server-side key, see **Configuration** below.
 
-Pick a preset (**You vs model**, **Model vs model**, **Two players**) and play.
-Use **Take back** to undo a move, **Flip** to change the view, **Copy PGN** to
-export the game.
+Pick a preset (**You vs model**, **Model vs model**, **You vs engine**, **Two
+players**) and play. Use **Take back** to undo a move, **Flip** to change the
+view, **Copy PGN** to export the game.
+
+To play a classic engine, open the **Engines** panel (the chip icon in the
+header), download one, then pick it in a player card — see
+[Chess engines](#chess-engines).
 
 ## How a move is decided
 
@@ -130,6 +142,65 @@ To use your own notes, point `LLM_CHESS_KB_DIR` at any directory of `.md` files
 (an optional `manifest.json` adds titles, tags and sources). Nothing else to do:
 no rebuild, no re-index command.
 
+## Chess engines
+
+Models are not the only opponents. **Stockfish** and friends can sit on either
+side of the board, driven by the node server through the UCI protocol.
+
+**No engine ships in this repository.** An engine binary is 2–100 MB, built per
+CPU and per OS, and licensed separately from this app: vendoring one would make
+the repo heavy and the licence story muddy. Instead the app carries a *catalog*
+(`src/lib/engine/manifest.ts`) of pinned official releases and downloads the
+right one for your machine when you ask for it:
+
+```text
+Engines panel (header chip icon)
+   ├─ GET  /api/engine          catalog + installed state + install dir
+   ├─ POST /api/engine/install  download → unpack → probe (`uci` → `uciok`)
+   └─ DELETE /api/engine?id=…   remove it from the disk
+```
+
+Binaries land in a per-user data directory, outside the code:
+
+| OS      | Default engine directory                            |
+| ------- | --------------------------------------------------- |
+| Linux   | `~/.local/share/llm-chess/engines`                  |
+| macOS   | `~/Library/Application Support/llm-chess/engines`    |
+| Windows | `%LOCALAPPDATA%\llm-chess\engines`                  |
+
+Override with `LLM_CHESS_ENGINES_DIR`. Each engine gets its own folder
+(`<dir>/stockfish/engine` plus an `engine.json` with the version and source URL).
+
+| Engine            | Version | Download | Platforms                   | Strength limiting |
+| ----------------- | ------- | -------- | --------------------------- | ----------------- |
+| Stockfish         | 19      | 81 MB    | Linux, macOS, Windows       | 1320–3190 Elo     |
+| Viridithas        | 20.0.0  | 58 MB    | Linux x64, macOS ARM, Win   | —                 |
+| ShashChess        | 42.3    | 14 MB    | Linux x64, Windows          | 1320–3190 Elo     |
+| Fairy-Stockfish   | 14      | 2–3 MB   | Linux x64, Windows          | 500–2850 Elo      |
+
+Use your own build instead: drop any executable at `<dir>/<id>/engine` (or
+`engine.exe` on Windows) and refresh the panel — it is detected as installed,
+even if it is not in the catalog.
+
+**How a move is played.** `POST /api/engine/move` takes the FEN and the engine
+settings, spawns the binary, sets `Threads` / `Hash` / `UCI_LimitStrength` /
+`UCI_Elo`, sends `position fen …` and `go movetime N`, reads the last full-depth
+`info` line and the `bestmove`, converts it to SAN with chess.js and returns the
+move, the depth, the evaluation and the principal variation. The process exits
+right after, like the rest of the app: nothing is kept alive between turns, so a
+crashed engine can never poison a game.
+
+**What you can tune** per colour: time per move, maximum depth (or `auto`),
+threads, hash size, and a limited Elo when the engine supports
+`UCI_LimitStrength`. The commentary bubble then shows the engine's own report
+instead of prose.
+
+**Security.** The download URL comes exclusively from the catalog — the browser
+cannot make the server fetch an arbitrary binary — and archives are unpacked
+with path-escape protection and a size cap. The engine runs as the same user as
+the server, so: keep the engines directory writable only by that account, and do
+not expose the app publicly without authentication.
+
 ## Configuration
 
 Server-side environment variables (`.env.local` or the container):
@@ -141,6 +212,7 @@ Server-side environment variables (`.env.local` or the container):
 | `LLM_CHESS_MODEL`         | —                   | Default model id for new visitors                           |
 | `LLM_CHESS_HEADERS`       | —                   | Extra headers as JSON (OpenRouter attribution, tenant id…)  |
 | `LLM_CHESS_KB_DIR`        | `../llm-chess-docs` | Chess-theory corpus directory                               |
+| `LLM_CHESS_ENGINES_DIR`   | per-user data dir   | Where classic engines are installed (never in the repo)     |
 | `LLM_CHESS_MAX_TOOL_CALLS`| `8`                 | Tool calls allowed per move                                 |
 | `LLM_CHESS_ALLOWED_HOSTS` | —                   | Comma-separated egress allow-list for the proxy (anti-SSRF) |
 
@@ -158,8 +230,13 @@ docker run -p 3000:3000 \
   -e LLM_CHESS_MODEL=anthropic/claude-sonnet-5 \
   -v /srv/llm-chess-docs:/kb \
   -e LLM_CHESS_KB_DIR=/kb \
+  -v /srv/llm-chess-engines:/engines \
+  -e LLM_CHESS_ENGINES_DIR=/engines \
   llm-chess
 ```
+
+Mount a volume for `LLM_CHESS_ENGINES_DIR` if you want the engines you download
+from the UI to survive a container restart.
 
 ## Security notes
 
@@ -170,6 +247,10 @@ docker run -p 3000:3000 \
   (`LLM_CHESS_API_KEY`) never leaves the server. The key is never logged.
 - Set `LLM_CHESS_ALLOWED_HOSTS` to restrict which hosts the proxy may call.
 - The theory reader only opens files inside the configured corpus directory.
+- The engines panel downloads **only** the URLs pinned in
+  `src/lib/engine/manifest.ts`, unpacks them with path-escape protection, and
+  runs the binary as the server user — treat the engines directory like any
+  other executable code path.
 
 ## Project layout
 
@@ -178,24 +259,36 @@ src/
   app/
     api/play/route.ts       SSE proxy: one model turn
     api/models/route.ts     model discovery for the UI
+    api/engine/route.ts     engine catalog, installed state, removal
+    api/engine/install/route.ts  download + unpack + probe (SSE progress)
+    api/engine/move/route.ts     one UCI turn (spawn, go, bestmove)
     api/config/route.ts     server capabilities + knowledge-base status
     page.tsx                the app shell (three columns)
     globals.css             design tokens, light/dark themes
   components/
     board.tsx               self-contained board: clicks, drag, promotion
-    commentary.tsx          live commentary timeline
+    commentary.tsx          live commentary timeline (models and engines)
+    combobox.tsx            searchable dropdown (models, engines)
+    engine-dialog.tsx       engines panel: download, remove, install dir
     game-panel.tsx          player bars, move list, controls
-    player-panel.tsx        per-colour configuration, presets, KB status
+    player-panel.tsx        per-colour configuration, presets
     settings-dialog.tsx     endpoint, key, headers
     ui.tsx / icons.tsx      design-system primitives
-  hooks/use-game.ts         game state + LLM turn loop
+  hooks/use-game.ts         game state + LLM and engine turn loops
   lib/
     chess.ts                chess.js helpers (legal moves, status, PGN)
     knowledge.ts            external corpus index + search
+    engine/manifest.ts      pinned download catalog (no binary in the repo)
+    engine/store.ts         engines directory, install, removal, detection
+    engine/archive.ts       dependency-free tar.gz / zip reader
+    engine/uci.ts           minimal UCI client (probe + one search)
     llm/openai.ts           streaming OpenAI-compatible client
     llm/prompt.ts           system prompt + JSON-schema move list
     llm/agent.ts            tool loop, validation, fallback
     llm/tools.ts            theory + opening-book tools
+public/
+  logo.svg / icon.svg       the mark: knight silhouette + generation spark
+  favicon.ico               multi-size icon (16 → 256 px)
 scripts/build-kb.mjs        downloads the external corpus
 docs/ARCHITECTURE.md        design notes and extension points
 docs/PROMPTS.md             the prompt, explained
@@ -208,3 +301,10 @@ GPL-3.0-or-later — see [LICENSE](LICENSE).
 Chess pieces: **cburnett** by Colin M. L. Burnett (GPL-2.0+), taken from the
 Lichess repository. The optional theory corpus is English Wikipedia text
 (CC BY-SA 4.0) and carries its own attribution per file.
+
+The logo is part of this project (GPL-3.0): its knight was traced from the
+FreeSerif chess glyph, then combined with a four-point "generation" spark.
+
+The chess engines are **not** distributed here. Each one is downloaded from its
+own upstream release and stays under its own licence (Stockfish, Viridithas,
+ShashChess and Fairy-Stockfish are GPL-3.0); see the link in the engines panel.

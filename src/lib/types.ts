@@ -7,8 +7,11 @@
 
 export type Side = "w" | "b";
 
-/** Who sits behind a colour. */
-export type PlayerKind = "human" | "llm";
+/**
+ * Who sits behind a colour: a person, a language model, or a classic UCI chess
+ * engine (Stockfish and friends) driven by the node server.
+ */
+export type PlayerKind = "human" | "llm" | "engine";
 
 /** How much test-time compute we ask the provider for. */
 export type ReasoningLevel = "off" | "low" | "medium" | "high";
@@ -41,7 +44,78 @@ export interface PlayerConfig {
   /** Display name shown on the board. */
   label: string;
   llm: LlmConfig;
+  engine: EngineConfig;
 }
+
+/* ----------------------------------------------------------- classic engines */
+
+/**
+ * A UCI engine installed on the server, outside the repository.
+ *
+ * The engine binaries are downloaded on demand by the node server (or dropped
+ * into the engines directory by hand) — nothing is vendored in git.
+ */
+export interface EngineConfig {
+  /** Catalog id, e.g. `stockfish`. */
+  id: string;
+  /** Wall-clock time the engine may spend on a move, in milliseconds. */
+  movetime: number;
+  /** Hard depth cap; `0` means "time based only". */
+  depth: number;
+  /** `UCI_Elo` when the engine supports strength limiting, `0` = full strength. */
+  elo: number;
+  threads: number;
+  hashMb: number;
+}
+
+/** What an engine reported about the move it played, shown in the commentary. */
+export interface EngineReport {
+  name: string;
+  depth?: number;
+  /** Centipawns or mate distance, from the engine's point of view. */
+  score?: { type: "cp" | "mate"; value: number };
+  /** Principal variation, in UCI (`e2e4 e7e5 …`). */
+  pv: string[];
+  nodes?: number;
+  nps?: number;
+}
+
+/** One row of `GET /api/engine`. */
+export interface EngineCatalogEntry {
+  id: string;
+  name: string;
+  author: string;
+  version: string;
+  license: string;
+  homepage: string;
+  blurb: string;
+  /** Strength limiting support (`UCI_LimitStrength` / `UCI_Elo`). */
+  elo?: { min: number; max: number };
+  installed: boolean;
+  /** Download size, when this platform has an official build. */
+  sizeMb?: number;
+  /** Why the engine cannot run here (unsupported platform, no build…). */
+  unavailableReason?: string;
+  /** Absolute path of the executable, once installed. */
+  binaryPath?: string;
+  /** True when the binary was dropped into the engines directory by hand. */
+  manual?: boolean;
+}
+
+export interface EngineCatalog {
+  /** `linux-x64`, `darwin-arm64`, `win32-x64`… */
+  platform: string;
+  /** Where engines are installed (outside the repository). */
+  dir: string;
+  engines: EngineCatalogEntry[];
+}
+
+/** Events streamed by `POST /api/engine/install`. */
+export type EngineInstallEvent =
+  | { type: "phase"; phase: "download" | "extract" | "probe" | "done"; message?: string }
+  | { type: "progress"; received: number; total: number }
+  | { type: "error"; message: string }
+  | { type: "installed"; engine: EngineCatalogEntry };
 
 /** Anything OpenAI-compatible: OpenAI, OpenRouter, Groq, vLLM, Ollama, LM Studio… */
 export interface ConnectionConfig {
@@ -110,6 +184,8 @@ export interface ChatEntry {
   tools: ToolTrace[];
   usage?: Usage;
   elapsedMs?: number;
+  /** Filled when a classic engine (not a model) played the move. */
+  engine?: EngineReport;
   state: "streaming" | "done" | "error";
 }
 
@@ -127,6 +203,21 @@ export interface MoveRequest {
   recentComments: { side: Side; san: string; text: string }[];
   /** Optional user nudge typed in the commentary box. */
   hint?: string;
+}
+
+/** Request body of `POST /api/engine/move`. */
+export interface EngineMoveRequest {
+  fen: string;
+  pgn: string;
+  engine: EngineConfig;
+}
+
+/** Answer of `POST /api/engine/move`. */
+export interface EngineMoveResponse {
+  uci: string;
+  san: string;
+  report: EngineReport;
+  elapsedMs: number;
 }
 
 /** Events streamed back by `POST /api/play` (server-sent events). */

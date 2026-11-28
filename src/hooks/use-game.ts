@@ -23,6 +23,11 @@ import type {
   AgentEvent,
   ChatEntry,
   ConnectionConfig,
+  EngineCatalog,
+  EngineConfig,
+  EngineInstallEvent,
+  EngineMoveRequest,
+  EngineMoveResponse,
   GameStatus,
   LlmConfig,
   MoveRecord,
@@ -31,6 +36,7 @@ import type {
   Side,
   Usage,
 } from "@/lib/types";
+import { DEFAULT_ENGINE_ID } from "@/lib/engine/manifest";
 import { uid } from "@/lib/utils";
 import { commentaryLanguageFor, translate, type Locale } from "@/lib/i18n";
 import type { BoardMove } from "@/components/board";
@@ -47,7 +53,15 @@ export interface Settings {
   players: Record<Side, PlayerConfig>;
 }
 
-const SETTINGS_KEY = "llmchess.settings.v3";
+/** Live state of one engine download, mirrored in the UI. */
+export interface EngineProgress {
+  phase: "download" | "extract" | "probe" | "done" | "error";
+  received: number;
+  total: number;
+  message?: string;
+}
+
+const SETTINGS_KEY = "llmchess.settings.v4";
 
 const baseLlm = (model: string, language: string): LlmConfig => ({
   model,
@@ -60,6 +74,15 @@ const baseLlm = (model: string, language: string): LlmConfig => ({
   commentaryLanguage: language,
 });
 
+const baseEngine = (): EngineConfig => ({
+  id: DEFAULT_ENGINE_ID,
+  movetime: 1200,
+  depth: 0,
+  elo: 0,
+  threads: 1,
+  hashMb: 64,
+});
+
 export function defaultSettings(locale: Locale, model = ""): Settings {
   const language = commentaryLanguageFor(locale);
   return {
@@ -69,12 +92,32 @@ export function defaultSettings(locale: Locale, model = ""): Settings {
         kind: "human",
         label: translate(locale, "commentary.you"),
         llm: baseLlm(model, language),
+        engine: baseEngine(),
       },
       b: {
         kind: "llm",
         label: translate(locale, "players.llm"),
         llm: baseLlm(model, language),
+        engine: baseEngine(),
       },
+    },
+  };
+}
+
+/** Fill in the fields added since an older version was stored. */
+function normalizeSettings(stored: Settings): Settings {
+  const fallback = defaultSettings("en");
+  const side = (value: Partial<PlayerConfig> | undefined, base: PlayerConfig): PlayerConfig => ({
+    kind: value?.kind ?? base.kind,
+    label: value?.label ?? base.label,
+    llm: { ...base.llm, ...(value?.llm ?? {}) },
+    engine: { ...base.engine, ...(value?.engine ?? {}) },
+  });
+  return {
+    connection: { ...fallback.connection, ...(stored.connection ?? {}) },
+    players: {
+      w: side(stored.players?.w, fallback.players.w),
+      b: side(stored.players?.b, fallback.players.b),
     },
   };
 }
@@ -100,13 +143,16 @@ const initialState: GameState = {
   error: null,
 };
 
-export type Preset = "llmVsLlm" | "humanVsLlm" | "humanVsHuman";
+export type Preset = "llmVsLlm" | "humanVsLlm" | "humanVsHuman" | "humanVsEngine";
 
 export function useGame(locale: Locale) {
   const [settings, setSettings] = useState<Settings>(() => defaultSettings(locale));
   const [server, setServer] = useState<ServerConfig | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  const [engines, setEngines] = useState<EngineCatalog | null>(null);
+  const [enginesError, setEnginesError] = useState<string | null>(null);
+  const [engineProgress, setEngineProgress] = useState<Record<string, EngineProgress>>({});
   const [hydrated, setHydrated] = useState(false);
   const [state, setState] = useState<GameState>(initialState);
 
@@ -127,7 +173,7 @@ export function useGame(locale: Locale) {
     let stored: Settings | null = null;
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
-      if (raw) stored = JSON.parse(raw) as Settings;
+      if (raw) stored = normalizeSettings(JSON.parse(raw) as Settings);
     } catch {
       /* corrupt storage is not fatal */
     }
@@ -187,6 +233,16 @@ export function useGame(locale: Locale) {
     setSettings((prev) => ({ ...prev, connection: { ...prev.connection, ...patch } }));
   }, []);
 
+  const updateEngine = useCallback((side: Side, patch: Partial<EngineConfig>) => {
+    setSettings((prev) => ({
+      ...prev,
+      players: {
+        ...prev.players,
+        [side]: { ...prev.players[side], engine: { ...prev.players[side].engine, ...patch } },
+      },
+    }));
+  }, []);
+
   /** Ask the endpoint which models it exposes. Best-effort: failures are silent in the sidebar. */
   const refreshModels = useCallback(async () => {
     setModelsError(null);
@@ -204,12 +260,120 @@ export function useGame(locale: Locale) {
     }
   }, []);
 
+  /* --------------------------------------------------------------- engines */
+
+  /** Refresh the engine catalog (download state included). */
+  const refreshEngines = useCallback(async () => {
+    setEnginesError(null);
+    try {
+      const response = await fetch("/api/engine", { cache: "no-store" });
+      const json = (await response.json()) as EngineCatalog & { error?: string };
+      if (!response.ok) throw new Error(json.error ?? `HTTP ${response.status}`);
+      setEngines(json);
+      return json;
+    } catch (error) {
+      setEnginesError(error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshEngines();
+  }, [refreshEngines]);
+
+  /** Download + install one engine, following the server's SSE progress. */
+  const downloadEngine = useCallback(
+    async (id: string) => {
+      setEngineProgress((previous) => ({ ...previous, [id]: { phase: "download", received: 0, total: 0 } }));
+      const patch = (value: Partial<EngineProgress>) =>
+        setEngineProgress((previous) => ({
+          ...previous,
+          [id]: { ...(previous[id] ?? { phase: "download", received: 0, total: 0 }), ...value },
+        }));
+
+      try {
+        const response = await fetch("/api/engine/install", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id }),
+        });
+        if (!response.ok || !response.body) {
+          const detail = (await response.json().catch(() => ({ error: response.statusText }))) as {
+            error?: string;
+          };
+          throw new Error(detail.error ?? `HTTP ${response.status}`);
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let failure: string | null = null;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let boundary = buffer.indexOf("\n\n");
+          while (boundary !== -1) {
+            const frame = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            boundary = buffer.indexOf("\n\n");
+            for (const line of frame.split("\n")) {
+              if (!line.startsWith("data:")) continue;
+              let event: EngineInstallEvent;
+              try {
+                event = JSON.parse(line.slice(5).trim()) as EngineInstallEvent;
+              } catch {
+                continue;
+              }
+              if (event.type === "progress") patch({ received: event.received, total: event.total });
+              else if (event.type === "phase")
+                patch({ phase: event.phase, message: event.message });
+              else if (event.type === "error") failure = event.message;
+            }
+          }
+        }
+
+        if (failure) throw new Error(failure);
+        patch({ phase: "done" });
+        await refreshEngines();
+      } catch (error) {
+        patch({ phase: "error", message: error instanceof Error ? error.message : String(error) });
+      }
+    },
+    [refreshEngines],
+  );
+
+  const deleteEngine = useCallback(
+    async (id: string) => {
+      try {
+        await fetch(`/api/engine?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      } finally {
+        setEngineProgress((previous) => {
+          const next = { ...previous };
+          delete next[id];
+          return next;
+        });
+        await refreshEngines();
+      }
+    },
+    [refreshEngines],
+  );
+
   const applyPreset = useCallback((preset: Preset) => {
     setSettings((prev) => ({
       ...prev,
       players: {
         w: { ...prev.players.w, kind: preset === "llmVsLlm" ? "llm" : "human" },
-        b: { ...prev.players.b, kind: preset === "humanVsHuman" ? "human" : "llm" },
+        b: {
+          ...prev.players.b,
+          kind:
+            preset === "humanVsHuman"
+              ? "human"
+              : preset === "humanVsEngine"
+                ? "engine"
+                : "llm",
+        },
       },
     }));
   }, []);
@@ -413,15 +577,116 @@ export function useGame(locale: Locale) {
     [],
   );
 
-  /** Auto-play: whenever an LLM is to move, play. Guarded against double effect runs. */
+  /* -------------------------------------------------------- engine turns */
+
+  /**
+   * One turn from a classic engine: a single POST, no streaming — the server
+   * spawns the binary, searches, and answers `bestmove` plus its info line.
+   */
+  const playEngineTurn = useCallback(async (fen: string, side: Side) => {
+    if (inFlight.current) return;
+    const turnId = gameId.current;
+    inFlight.current = fen;
+    const entryId = uid("entry");
+    const startedAt = performance.now();
+
+    const entry: ChatEntry = {
+      id: entryId,
+      side,
+      ply: stateRef.current.moves.length + 1,
+      san: "",
+      text: "",
+      reasoning: "",
+      tools: [],
+      state: "streaming",
+    };
+    setState((prev) => ({ ...prev, thinking: true, error: null, entries: [...prev.entries, entry] }));
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const request: EngineMoveRequest = {
+      fen,
+      pgn: stateRef.current.moves.map((m) => m.san).join(" "),
+      engine: settingsRef.current.players[side].engine,
+    };
+
+    try {
+      const response = await fetch("/api/engine/move", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+        signal: controller.signal,
+      });
+      const json = (await response.json().catch(() => ({ error: response.statusText }))) as
+        | EngineMoveResponse
+        | { error?: string };
+      if (!response.ok) throw new Error("error" in json && json.error ? json.error : `HTTP ${response.status}`);
+
+      const answer = json as EngineMoveResponse;
+      if (gameId.current !== turnId) return;
+
+      const applied = applyMove(fen, answer.uci);
+      if (!applied) throw new Error(`Illegal move received: ${answer.uci}`);
+      const finalStatus = statusOf(applied.fen);
+      const elapsedMs = Math.round(performance.now() - startedAt);
+
+      setState((prev) => ({
+        ...prev,
+        fen: applied.fen,
+        moves: [
+          ...prev.moves,
+          {
+            san: applied.san,
+            uci: applied.uci,
+            side,
+            fenBefore: fen,
+            fenAfter: applied.fen,
+            moveNumber: moveNumber(fen),
+          },
+        ],
+        status: finalStatus,
+        activeSide: finalStatus.over ? side : side === "w" ? "b" : "w",
+        thinking: false,
+        entries: prev.entries.map((e) =>
+          e.id === entryId
+            ? { ...e, state: "done", san: applied.san, engine: answer.report, elapsedMs }
+            : e,
+        ),
+      }));
+    } catch (error) {
+      const aborted = controller.signal.aborted;
+      setState((prev) => ({
+        ...prev,
+        thinking: false,
+        error: aborted ? null : error instanceof Error ? error.message : String(error),
+        entries: prev.entries.map((e) =>
+          e.id === entryId
+            ? {
+                ...e,
+                state: "error",
+                text: aborted ? "" : error instanceof Error ? error.message : String(error),
+                elapsedMs: Math.round(performance.now() - startedAt),
+              }
+            : e,
+        ),
+      }));
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      inFlight.current = null;
+    }
+  }, []);
+
+  /** Auto-play: whenever a non-human is to move, play. Guarded against double effect runs. */
   useEffect(() => {
     const current = stateRef.current;
     if (current.status.over) return;
     const player = settingsRef.current.players[current.activeSide];
-    if (player.kind !== "llm") return;
+    if (player.kind === "human") return;
     if (inFlight.current === current.fen) return;
-    void playTurn(current.fen, current.activeSide);
-  }, [state.fen, state.status.over, state.activeSide, settings.players, playTurn]);
+    if (player.kind === "engine") void playEngineTurn(current.fen, current.activeSide);
+    else void playTurn(current.fen, current.activeSide);
+  }, [state.fen, state.status.over, state.activeSide, settings.players, playTurn, playEngineTurn]);
 
   /* ---------------------------------------------------------- human moves */
 
@@ -470,7 +735,7 @@ export function useGame(locale: Locale) {
     if (current.thinking || current.moves.length === 0) return;
     const bothSides = Object.values(settingsRef.current.players);
     const plies =
-      bothSides.some((p) => p.kind === "llm") && current.moves.length >= 2 ? 2 : 1;
+      bothSides.some((p) => p.kind !== "human") && current.moves.length >= 2 ? 2 : 1;
     const moves = current.moves.slice(0, current.moves.length - plies);
     const fen = moves.at(-1)?.fenAfter ?? START_FEN;
     gameId.current += 1;
@@ -496,11 +761,13 @@ export function useGame(locale: Locale) {
   const retry = useCallback(() => {
     const current = stateRef.current;
     if (current.status.over) return;
-    if (settingsRef.current.players[current.activeSide].kind !== "llm") return;
+    const player = settingsRef.current.players[current.activeSide];
+    if (player.kind === "human") return;
     inFlight.current = null;
     setState((prev) => ({ ...prev, error: null, entries: prev.entries.slice(0, -1) }));
-    void playTurn(current.fen, current.activeSide);
-  }, [playTurn]);
+    if (player.kind === "engine") void playEngineTurn(current.fen, current.activeSide);
+    else void playTurn(current.fen, current.activeSide);
+  }, [playTurn, playEngineTurn]);
 
   const dismissError = useCallback(() => {
     setState((prev) => ({ ...prev, error: null }));
@@ -552,6 +819,12 @@ export function useGame(locale: Locale) {
     models,
     modelsError,
     refreshModels,
+    engines,
+    enginesError,
+    engineProgress,
+    refreshEngines,
+    downloadEngine,
+    deleteEngine,
     pgn,
     checkSquare,
     lastMove: lastMove ? { from: lastMove.uci.slice(0, 2), to: lastMove.uci.slice(2, 4) } : null,
@@ -567,6 +840,7 @@ export function useGame(locale: Locale) {
     applyPreset,
     updatePlayer,
     updateLlm,
+    updateEngine,
     updateConnection,
   };
 }

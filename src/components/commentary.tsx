@@ -67,6 +67,44 @@ function Reasoning({ text }: { text: string }) {
   );
 }
 
+function formatScore(score: { type: "cp" | "mate"; value: number }): string {
+  if (score.type === "mate") return `${score.value > 0 ? "+" : "−"}M${Math.abs(score.value)}`;
+  const pawns = score.value / 100;
+  return `${pawns >= 0 ? "+" : "−"}${Math.abs(pawns).toFixed(2)}`;
+}
+
+/** What a classic engine reported: name, depth, evaluation, principal variation. */
+function EngineLine({ report }: { report: NonNullable<ChatEntry["engine"]> }) {
+  const { t } = useApp();
+  const score = report.score;
+  const positive = score ? (score.type === "mate" ? score.value > 0 : score.value > 0) : false;
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] text-muted">
+        <span className="rounded-md border border-line bg-surface px-1.5 py-0.5 text-ink-soft">{report.name}</span>
+        {report.depth ? (
+          <span>
+            {t("engine.depthShort")}
+            {report.depth}
+          </span>
+        ) : null}
+        {score ? (
+          <span className={positive ? "text-good" : score.value === 0 ? "text-muted" : "text-bad"}>
+            {formatScore(score)}
+          </span>
+        ) : null}
+        {report.nps ? <span>{Math.round(report.nps / 1000)}k nps</span> : null}
+      </div>
+      {report.pv.length > 0 ? (
+        <p className="break-words font-mono text-[11px] leading-relaxed text-ink-soft">
+          <span className="mr-1.5 text-muted">{t("engine.pv")}:</span>
+          {report.pv.join(" ")}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function Bubble({ entry, game }: { entry: ChatEntry; game: GameApi }) {
   const { t } = useApp();
   const isError = entry.state === "error";
@@ -89,6 +127,8 @@ function Bubble({ entry, game }: { entry: ChatEntry; game: GameApi }) {
             <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             {entry.text}
           </span>
+        ) : entry.engine ? (
+          <EngineLine report={entry.engine} />
         ) : entry.text ? (
           entry.text
         ) : entry.state === "streaming" ? (

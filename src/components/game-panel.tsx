@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { Badge, Button, Card } from "@/components/ui";
-import { CheckIcon, CopyIcon, FlipIcon, PlusIcon, SparkIcon, StopIcon, UndoIcon } from "@/components/icons";
+import { CheckIcon, CopyIcon, CpuIcon, FlipIcon, PlusIcon, SparkIcon, StopIcon, UndoIcon } from "@/components/icons";
 import { SideDot } from "@/components/player-panel";
 import { useApp } from "@/components/providers";
 import type { GameApi } from "@/hooks/use-game";
@@ -30,6 +30,8 @@ export function PlayerBar({ side, game }: { side: Side; game: GameApi }) {
   const active = game.state.activeSide === side && !game.state.status.over;
   const material = materialOf(game.state.fen);
   const diff = side === "w" ? material.white - material.black : material.black - material.white;
+  const engineEntry = game.engines?.engines.find((entry) => entry.id === player.engine.id);
+  const engineName = engineEntry?.name ?? player.engine.id;
 
   return (
     <div
@@ -42,7 +44,13 @@ export function PlayerBar({ side, game }: { side: Side; game: GameApi }) {
     >
       <div className="flex min-w-0 items-center gap-3">
         <div className="relative grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-line bg-surface-2 text-muted">
-          {player.kind === "llm" ? <SparkIcon className="h-4 w-4" /> : <UserIcon className="h-4 w-4" />}
+          {player.kind === "llm" ? (
+            <SparkIcon className="h-4 w-4" />
+          ) : player.kind === "engine" ? (
+            <CpuIcon className="h-4 w-4" />
+          ) : (
+            <UserIcon className="h-4 w-4" />
+          )}
           {active && game.state.thinking ? (
             <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-accent breathe" />
           ) : null}
@@ -57,6 +65,10 @@ export function PlayerBar({ side, game }: { side: Side; game: GameApi }) {
               <span className="hidden truncate font-mono text-[10.5px] text-muted sm:inline">
                 {player.llm.model || t("game.noModel")}
               </span>
+            ) : player.kind === "engine" ? (
+              <span className="hidden truncate font-mono text-[10.5px] text-muted sm:inline">
+                {engineName} · {player.engine.movetime} {t("engine.movetimeUnit")}
+              </span>
             ) : null}
           </div>
           <p className="mt-0.5 text-[11px] text-muted">
@@ -68,7 +80,11 @@ export function PlayerBar({ side, game }: { side: Side; game: GameApi }) {
                 ? player.llm.reasoning === "off"
                   ? t("players.reasoning") + ": " + t("reasoning.off")
                   : `${t("players.reasoning")}: ${t(`reasoning.${player.llm.reasoning}` as TranslationKey)}`
-                : t("players.human")}
+                : player.kind === "engine"
+                  ? player.engine.elo > 0
+                    ? `${t("engine.elo")}: ${player.engine.elo}`
+                    : t("engine.fullStrength")
+                  : t("players.human")}
           </p>
         </div>
       </div>

@@ -1,17 +1,22 @@
 "use client";
 
 /**
- * Left column: who plays which colour, and how the model thinks.
+ * Left column: who plays which colour, and how the model or engine thinks.
  *
  * Every control writes straight into the settings object owned by `useGame`,
  * which persists it to localStorage — no save button, no lost config.
+ *
+ * The model and engine pickers are searchable dropdowns: opening one focuses
+ * the filter field, so "click then type" is enough to find a model among the
+ * hundreds an endpoint exposes.
  */
 import { useState, type ReactNode } from "react";
-import { ChevronIcon } from "@/components/icons";
-import { Button, Card, Field, Segmented, Slider, TextInput, Toggle } from "@/components/ui";
+import { ChevronIcon, CpuIcon, DownloadIcon } from "@/components/icons";
+import { Combobox, type ComboOption } from "@/components/combobox";
+import { Badge, Button, Card, Field, Segmented, Slider, TextInput, Toggle } from "@/components/ui";
 import type { GameApi, Preset } from "@/hooks/use-game";
 import type { ReasoningLevel, Side } from "@/lib/types";
-import { LOCALES, COMMENTARY_LANGUAGES, type Locale } from "@/lib/i18n";
+import { LOCALES, COMMENTARY_LANGUAGES, type Locale, type TranslationKey } from "@/lib/i18n";
 import { useApp } from "@/components/providers";
 import { cn } from "@/lib/utils";
 
@@ -48,11 +53,89 @@ function Disclosure({ title, children, defaultOpen = false }: { title: string; c
   );
 }
 
-export function PlayerCard({ side, game }: { side: Side; game: GameApi }) {
+/** Small inline reminder shown when the selected engine has no binary yet. */
+function EngineMissing({ id, game }: { id: string; game: GameApi }) {
+  const { t } = useApp();
+  const entry = game.engines?.engines.find((engine) => engine.id === id);
+  const progress = game.engineProgress[id];
+  const busy = progress && progress.phase !== "error" && progress.phase !== "done";
+
+  if (!entry) {
+    return (
+      <p className="rounded-xl border border-warn/25 bg-warn/10 px-3 py-2 text-[11px] leading-relaxed text-warn">
+        {t("engine.requiresInstall")}
+      </p>
+    );
+  }
+  if (entry.installed) return null;
+
+  return (
+    <div className="rounded-xl border border-warn/25 bg-warn/10 px-3 py-2.5">
+      <p className="text-[11px] leading-relaxed text-warn">
+        {entry.unavailableReason
+          ? entry.unavailableReason === "unsupported-platform"
+            ? t("engine.unsupported")
+            : t("engine.unavailable")
+          : t("engine.requiresInstall")}
+      </p>
+      {!entry.unavailableReason ? (
+        <Button
+          size="sm"
+          variant="primary"
+          className="mt-2 w-full"
+          disabled={Boolean(busy)}
+          onClick={() => void game.downloadEngine(id)}
+        >
+          <DownloadIcon className="h-3.5 w-3.5" />
+          {busy
+            ? progress?.phase === "download" && progress.total > 0
+              ? `${t("engine.downloading")} ${Math.round((progress.received / progress.total) * 100)}%`
+              : t("engine.extracting")
+            : t("engine.installNow", { name: entry.name })}
+        </Button>
+      ) : null}
+      {progress?.phase === "error" ? (
+        <p className="mt-1.5 text-[10.5px] leading-relaxed text-bad">{progress.message}</p>
+      ) : null}
+    </div>
+  );
+}
+
+export function PlayerCard({ side, game, onManageEngines }: { side: Side; game: GameApi; onManageEngines?: () => void }) {
   const { t } = useApp();
   const player = game.settings.players[side];
   const llm = player.llm;
+  const engine = player.engine;
   const modelList = game.models.length ? game.models : FALLBACK_MODELS;
+  const engineList = game.engines?.engines ?? [];
+  const engineEntry = engineList.find((item) => item.id === engine.id);
+
+  const modelOptions: ComboOption[] = modelList.map((model) => ({ value: model, label: model }));
+
+  const engineOptions: ComboOption[] = [...engineList]
+    .sort((a, b) => Number(b.installed) - Number(a.installed) || a.name.localeCompare(b.name))
+    .map((item) => ({
+      value: item.id,
+      label: item.name,
+      hint: item.version === "—" ? undefined : item.version,
+      right: item.installed
+        ? t("engine.installed")
+        : item.sizeMb
+          ? t("engine.downloadSize", { n: item.sizeMb })
+          : t("engine.notInstalled"),
+      rightTone: item.installed ? "good" : "muted",
+      disabled: Boolean(item.unavailableReason) && !item.installed,
+    }));
+
+  const changeKind = (kind: "human" | "llm" | "engine") => {
+    const patch: Parameters<GameApi["updatePlayer"]>[1] = { kind };
+    const defaultLabels = [t("players.human"), t("players.llm"), t("players.engine"), ""];
+    if (kind === "engine" && defaultLabels.includes(player.label)) {
+      const name = engineEntry?.name;
+      if (name) patch.label = name;
+    }
+    game.updatePlayer(side, patch);
+  };
 
   return (
     <Card className="p-5">
@@ -71,10 +154,11 @@ export function PlayerCard({ side, game }: { side: Side; game: GameApi }) {
       <Segmented
         ariaLabel={side === "w" ? t("players.white") : t("players.black")}
         value={player.kind}
-        onChange={(kind) => game.updatePlayer(side, { kind })}
+        onChange={changeKind}
         options={[
           { value: "human" as const, label: t("players.human") },
           { value: "llm" as const, label: t("players.llm") },
+          { value: "engine" as const, label: t("players.engine") },
         ]}
         size="md"
       />
@@ -82,19 +166,15 @@ export function PlayerCard({ side, game }: { side: Side; game: GameApi }) {
       {player.kind === "llm" ? (
         <div className="mt-4 space-y-4">
           <Field label={t("players.model")}>
-            <input
-              list={`models-${side}`}
+            <Combobox
               value={llm.model}
-              onChange={(event) => game.updateLlm(side, { model: event.target.value })}
-              placeholder="openai/gpt-5-mini"
-              spellCheck={false}
-              className="w-full rounded-xl border border-line bg-surface-2 px-3 py-2 font-mono text-[12px] text-ink placeholder:text-muted/60 focus:border-accent/50 focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
+              options={modelOptions}
+              onChange={(model) => game.updateLlm(side, { model })}
+              onOpen={() => void game.refreshModels()}
+              allowCustom
+              placeholder={t("game.noModel")}
+              ariaLabel={t("players.model")}
             />
-            <datalist id={`models-${side}`}>
-              {modelList.map((model) => (
-                <option key={model} value={model} />
-              ))}
-            </datalist>
           </Field>
 
           <Field label={t("players.reasoning")}>
@@ -162,7 +242,7 @@ export function PlayerCard({ side, game }: { side: Side; game: GameApi }) {
               label={t("players.structured")}
               hint={t("players.structuredHint")}
             />
-            <Field label={t("players.model")}>
+            <Field label={t("players.custom")}>
               <TextInput
                 value={player.label}
                 onChange={(event) => game.updatePlayer(side, { label: event.target.value })}
@@ -171,6 +251,110 @@ export function PlayerCard({ side, game }: { side: Side; game: GameApi }) {
             </Field>
           </Disclosure>
         </div>
+      ) : player.kind === "engine" ? (
+        <div className="mt-4 space-y-4">
+          <Field label={t("engine.pick")}>
+            <Combobox
+              value={engine.id}
+              options={engineOptions}
+              onChange={(id) => {
+                game.updateEngine(side, { id });
+                const next = engineList.find((item) => item.id === id);
+                if (next && (player.label === "" || player.label === engineEntry?.name)) {
+                  game.updatePlayer(side, { label: next.name });
+                }
+              }}
+              onOpen={() => void game.refreshEngines()}
+              placeholder={t("engine.pick")}
+              ariaLabel={t("engine.pick")}
+              emptyHint={t("engine.empty")}
+            />
+          </Field>
+
+          {engine.id ? <EngineMissing id={engine.id} game={game} /> : null}
+
+          <Slider
+            label={t("engine.movetime")}
+            value={engine.movetime}
+            min={200}
+            max={5000}
+            step={100}
+            display={`${engine.movetime} ${t("engine.movetimeUnit")}`}
+            onChange={(movetime) => game.updateEngine(side, { movetime })}
+          />
+
+          {engineEntry?.elo ? (
+            <>
+              <Toggle
+                checked={engine.elo > 0}
+                onChange={(on) =>
+                  game.updateEngine(side, { elo: on ? Math.round((engineEntry.elo!.min + engineEntry.elo!.max) / 2) : 0 })
+                }
+                label={t("engine.elo")}
+                hint={`${engineEntry.elo.min} – ${engineEntry.elo.max}`}
+              />
+              {engine.elo > 0 ? (
+                <Slider
+                  label={t("engine.strength")}
+                  value={engine.elo}
+                  min={engineEntry.elo.min}
+                  max={engineEntry.elo.max}
+                  step={10}
+                  display={`${engine.elo} Elo`}
+                  onChange={(elo) => game.updateEngine(side, { elo })}
+                />
+              ) : (
+                <Badge tone="good">{t("engine.fullStrength")}</Badge>
+              )}
+            </>
+          ) : null}
+
+          <Disclosure title={t("players.advanced")}>
+            <Slider
+              label={t("engine.depth")}
+              value={engine.depth}
+              min={0}
+              max={40}
+              step={1}
+              display={engine.depth > 0 ? String(engine.depth) : t("engine.depthAuto")}
+              onChange={(depth) => game.updateEngine(side, { depth })}
+            />
+            <Slider
+              label={t("engine.threads")}
+              value={engine.threads}
+              min={1}
+              max={16}
+              step={1}
+              display={String(engine.threads)}
+              onChange={(threads) => game.updateEngine(side, { threads })}
+            />
+            <Slider
+              label={t("engine.hash")}
+              value={engine.hashMb}
+              min={16}
+              max={2048}
+              step={16}
+              display={`${engine.hashMb} MB`}
+              onChange={(hashMb) => game.updateEngine(side, { hashMb })}
+            />
+            <Field label={t("players.custom")}>
+              <TextInput
+                value={player.label}
+                onChange={(event) => game.updatePlayer(side, { label: event.target.value })}
+                placeholder="Stockfish"
+              />
+            </Field>
+          </Disclosure>
+
+          <button
+            type="button"
+            onClick={onManageEngines}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-line bg-surface-2 py-2 text-[11.5px] font-medium text-muted transition-colors hover:border-line-strong hover:text-ink"
+          >
+            <CpuIcon className="h-3.5 w-3.5" />
+            {t("engine.manage")}
+          </button>
+        </div>
       ) : (
         <p className="mt-4 text-[12px] leading-relaxed text-muted">{t("app.subtitle")}</p>
       )}
@@ -178,22 +362,36 @@ export function PlayerCard({ side, game }: { side: Side; game: GameApi }) {
   );
 }
 
-const PRESETS: { id: Preset; key: "players.preset.llmVsLlm" | "players.preset.humanVsLlm" | "players.preset.humanVsHuman" }[] = [
+const PRESETS: {
+  id: Preset;
+  key: "players.preset.llmVsLlm" | "players.preset.humanVsLlm" | "players.preset.humanVsHuman" | "players.preset.humanVsEngine";
+}[] = [
   { id: "humanVsLlm", key: "players.preset.humanVsLlm" },
   { id: "llmVsLlm", key: "players.preset.llmVsLlm" },
+  { id: "humanVsEngine", key: "players.preset.humanVsEngine" },
   { id: "humanVsHuman", key: "players.preset.humanVsHuman" },
 ];
 
 export function Presets({ game }: { game: GameApi }) {
   const { t } = useApp();
-  const bothHuman =
-    game.settings.players.w.kind === "human" && game.settings.players.b.kind === "human";
-  const bothLlm = game.settings.players.w.kind === "llm" && game.settings.players.b.kind === "llm";
-  const active: Preset = bothHuman ? "humanVsHuman" : bothLlm ? "llmVsLlm" : "humanVsLlm";
+  const kinds = [game.settings.players.w.kind, game.settings.players.b.kind];
+  const bothHuman = kinds.every((kind) => kind === "human");
+  const bothLlm = kinds.every((kind) => kind === "llm");
+  const humanAndEngine = kinds.includes("human") && kinds.includes("engine");
+  // Mixed setups (model vs engine) are legitimate but match no shortcut.
+  const active: Preset | null = bothHuman
+    ? "humanVsHuman"
+    : bothLlm
+      ? "llmVsLlm"
+      : humanAndEngine
+        ? "humanVsEngine"
+        : kinds.includes("engine")
+          ? null
+          : "humanVsLlm";
 
   return (
     <Card className="p-2.5">
-      <div className="grid grid-cols-3 gap-1">
+      <div className="grid grid-cols-2 gap-1">
         {PRESETS.map((preset) => (
           <button
             key={preset.id}
@@ -206,7 +404,7 @@ export function Presets({ game }: { game: GameApi }) {
                 : "text-muted hover:bg-surface-2 hover:text-ink",
             )}
           >
-            {t(preset.key)}
+            {t(preset.key as TranslationKey)}
           </button>
         ))}
       </div>
@@ -234,7 +432,7 @@ export function LocaleSwitch() {
   );
 }
 
-/** Shown in the model datalist before the endpoint answers. */
+/** Shown in the model dropdown before the endpoint answers. */
 const FALLBACK_MODELS = [
   "openai/gpt-5",
   "openai/gpt-5-mini",

@@ -3,11 +3,12 @@
 import { useState } from "react";
 import { Board } from "@/components/board";
 import { Commentary } from "@/components/commentary";
+import { EngineDialog } from "@/components/engine-dialog";
 import { GameControls, MoveList, PlayerBar, StatusBanner } from "@/components/game-panel";
 import { PlayerCard, Presets } from "@/components/player-panel";
 import { SettingsDialog } from "@/components/settings-dialog";
 import { Badge, Button, Card } from "@/components/ui";
-import { AlertIcon, BookIcon, MoonIcon, SettingsIcon, SunIcon } from "@/components/icons";
+import { AlertIcon, BookIcon, CpuIcon, MoonIcon, SettingsIcon, SunIcon } from "@/components/icons";
 import { useApp } from "@/components/providers";
 import { useGame } from "@/hooks/use-game";
 import type { Side } from "@/lib/types";
@@ -16,6 +17,7 @@ export default function Home() {
   const { t, locale, theme, toggleTheme } = useApp();
   const game = useGame(locale);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [enginesOpen, setEnginesOpen] = useState(false);
 
   const { state } = game;
   const orientation: Side = state.flipped ? "b" : "w";
@@ -30,16 +32,21 @@ export default function Home() {
   const needsConnection =
     game.server !== null &&
     !game.server.serverKeyConfigured &&
-    !game.settings.connection.apiKey.trim();
+    !game.settings.connection.apiKey.trim() &&
+    Object.values(game.settings.players).some((player) => player.kind === "llm");
 
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-30 border-b border-line bg-bg/75 backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-[1560px] items-center gap-3 px-4 lg:px-6">
           <div className="flex items-center gap-3">
-            <div className="grid h-10 w-10 place-items-center rounded-2xl bg-gradient-to-br from-[#6d6df0] to-[#26265e] shadow-[0_10px_24px_-10px_rgba(91,91,214,0.9)]">
-              <img src="/pieces/cburnett/wN.svg" alt="" className="h-6.5 w-6.5 drop-shadow" />
-            </div>
+            <img
+              src="/logo.svg"
+              alt=""
+              width={40}
+              height={40}
+              className="h-10 w-10 rounded-2xl shadow-[0_10px_24px_-12px_rgba(91,91,214,0.9)]"
+            />
             <div className="leading-tight">
               <h1 className="text-[15px] font-semibold tracking-tight text-ink">{t("app.name")}</h1>
               <p className="hidden text-[11px] text-muted sm:block">{t("app.tagline")}</p>
@@ -61,6 +68,15 @@ export default function Home() {
             <Badge tone="neutral" className="hidden font-mono sm:inline-flex">
               GPL-3.0
             </Badge>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setEnginesOpen(true)}
+              aria-label={t("engine.open")}
+              title={t("engine.open")}
+            >
+              <CpuIcon className="h-4 w-4" />
+            </Button>
             <Button
               variant="ghost"
               size="icon"
@@ -91,8 +107,8 @@ export default function Home() {
               </Button>
             </Card>
           ) : null}
-          <PlayerCard side={bottomSide} game={game} />
-          <PlayerCard side={topSide} game={game} />
+          <PlayerCard side={bottomSide} game={game} onManageEngines={() => setEnginesOpen(true)} />
+          <PlayerCard side={topSide} game={game} onManageEngines={() => setEnginesOpen(true)} />
         </aside>
 
         {/* ----------------------------------------------------------- board */}
@@ -154,6 +170,7 @@ export default function Home() {
       </main>
 
       <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} game={game} />
+      <EngineDialog open={enginesOpen} onClose={() => setEnginesOpen(false)} game={game} />
     </div>
   );
 }

@@ -32,5 +32,9 @@ yarn-error.log*
 knowledge-base/
 llm-chess-docs/
 
+# classic engines (downloaded on demand, never vendored)
+engines/
+.engines/
+
 # test artefacts
 .test-output/
