@@ -12,6 +12,7 @@ import { AlertIcon, BookIcon, CpuIcon, MoonIcon, SettingsIcon, SunIcon } from "@
 import { useApp } from "@/components/providers";
 import { useGame } from "@/hooks/use-game";
 import type { Side } from "@/lib/types";
+import type { TranslationKey } from "@/lib/i18n";
 
 export default function Home() {
   const { t, locale, theme, toggleTheme } = useApp();
@@ -36,6 +37,19 @@ export default function Home() {
     Object.values(game.settings.players).some((player) => player.kind === "llm");
 
   const needsAccessToken = game.server?.accessTokenRequired && !game.settings.accessToken.trim();
+
+  const lastDone = [...state.entries]
+    .reverse()
+    .find((entry) => entry.state === "done" && (entry.san || entry.stopped));
+  const announcement = state.status.over
+    ? `${t(`status.${state.status.reason}` as TranslationKey)} ${state.status.result}`
+    : lastDone
+      ? `${game.settings.players[lastDone.side].label}: ${
+          lastDone.stopped ? t("commentary.interrupted") : lastDone.san
+        }`
+      : state.status.inCheck
+        ? t("game.check")
+        : "";
 
   return (
     <div className="min-h-screen">
@@ -97,6 +111,9 @@ export default function Home() {
       </header>
 
       <main className="mx-auto grid max-w-[1560px] gap-4 px-4 py-5 lg:grid-cols-[320px_minmax(0,1fr)_390px] lg:gap-5 xl:grid-cols-[340px_minmax(0,1fr)_420px] lg:px-6">
+        <p className="sr-only" role="status" aria-live="polite">
+          {announcement}
+        </p>
         {/* ---------------------------------------------------------- config */}
         <aside className="order-3 space-y-4 lg:order-1 lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
           <Presets game={game} />
@@ -135,6 +152,7 @@ export default function Home() {
               lastMove={game.lastMove}
               checkSquare={game.checkSquare}
               onMove={game.makeMove}
+              ariaLabel={t("board.label")}
             />
           </Card>
 

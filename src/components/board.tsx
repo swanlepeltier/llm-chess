@@ -11,11 +11,16 @@
 import { Chess } from "chess.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Side } from "@/lib/types";
+import { nextSquare } from "@/lib/board-nav";
 import { cn } from "@/lib/utils";
 
 const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"] as const;
 const RANKS = ["8", "7", "6", "5", "4", "3", "2", "1"] as const;
 const PROMOTIONS = ["q", "r", "b", "n"] as const;
+
+const PIECE_NAME: Record<string, string> = {
+  p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king",
+};
 
 const PIECE_FILE: Record<string, string> = {
   P: "wP", N: "wN", B: "wB", R: "wR", Q: "wQ", K: "wK",
@@ -36,6 +41,7 @@ export function Board({
   checkSquare,
   onMove,
   className,
+  ariaLabel = "Chess board",
 }: {
   fen: string;
   orientation?: Side;
@@ -44,10 +50,13 @@ export function Board({
   checkSquare?: string | null;
   onMove: (move: BoardMove) => void;
   className?: string;
+  ariaLabel?: string;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [dragFrom, setDragFrom] = useState<string | null>(null);
   const [promotion, setPromotion] = useState<{ from: string; to: string } | null>(null);
+  const [focusSquare, setFocusSquare] = useState("e2");
+  const [gridFocused, setGridFocused] = useState(false);
   const boardRef = useRef<HTMLDivElement>(null);
 
   const game = useMemo(() => new Chess(fen), [fen]);
@@ -84,6 +93,10 @@ export function Board({
     setSelected(null);
     setPromotion(null);
   }, [fen]);
+
+  useEffect(() => {
+    if (selected) setFocusSquare(selected);
+  }, [selected]);
 
   const pieceAt = useCallback(
     (square: string) => {
@@ -133,6 +146,23 @@ export function Board({
     if (piece && piece.color === turn) setSelected(square);
   };
 
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!interactive || promotion) return;
+    if (event.key === "Escape") {
+      setSelected(null);
+      return;
+    }
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onSquareClick(focusSquare);
+      return;
+    }
+    const next = nextSquare(focusSquare, event.key, orientation);
+    if (!next) return;
+    event.preventDefault();
+    setFocusSquare(next);
+  };
+
   const completePromotion = (piece: string) => {
     if (!promotion) return;
     onMove({ from: promotion.from, to: promotion.to, promotion: piece as BoardMove["promotion"] });
@@ -144,10 +174,19 @@ export function Board({
       <div
         ref={boardRef}
         role="grid"
-        aria-label="Chess board"
+        aria-label={ariaLabel}
+        aria-rowcount={8}
+        aria-colcount={8}
+        aria-activedescendant={interactive ? `cell-${focusSquare}` : undefined}
+        aria-disabled={!interactive}
+        tabIndex={interactive ? 0 : -1}
+        onKeyDown={onKeyDown}
+        onFocus={() => setGridFocused(true)}
+        onBlur={() => setGridFocused(false)}
         className={cn(
           "grid aspect-square w-full grid-cols-8 grid-rows-8 overflow-hidden rounded-[1.15rem]",
           "shadow-[inset_0_0_0_1px_rgb(0_0_0/0.06)] select-none",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
         )}
       >
         {squares.map(({ square, file, rank }) => {
@@ -164,7 +203,10 @@ export function Board({
           return (
             <div
               key={square}
+              id={`cell-${square}`}
               role="gridcell"
+              aria-selected={isSelected}
+              aria-label={`${square}${piece ? `, ${piece.color === "w" ? "white" : "black"} ${PIECE_NAME[piece.type]}` : ", empty"}${isTarget ? ", legal target" : ""}`}
               data-square={square}
               onClick={() => onSquareClick(square)}
               onDragOver={(event) => {
@@ -189,6 +231,9 @@ export function Board({
               ) : null}
               {isSelected ? (
                 <span className="pointer-events-none absolute inset-0 ring-[3px] ring-inset ring-accent/80" />
+              ) : null}
+              {gridFocused && focusSquare === square ? (
+                <span className="pointer-events-none absolute inset-0 ring-2 ring-inset ring-accent/70" />
               ) : null}
 
               {showRank ? (
@@ -215,7 +260,8 @@ export function Board({
               {piece ? (
                 <img
                   src={`/pieces/cburnett/${PIECE_FILE[piece.color === "w" ? piece.type.toUpperCase() : piece.type]}.svg`}
-                  alt={`${piece.color === "w" ? "White" : "Black"} ${piece.type}`}
+                  alt=""
+                  aria-hidden="true"
                   draggable={canPick}
                   onDragStart={(event) => {
                     if (!canPick) {
