@@ -18,6 +18,8 @@ const en = {
   "nav.copyPgn": "Copy PGN",
   "nav.takeBack": "Take back",
   "nav.stop": "Stop",
+  "nav.resume": "Resume",
+  "nav.resign": "Resign",
   "nav.close": "Close",
   "nav.save": "Save",
   "nav.cancel": "Cancel",
@@ -118,6 +120,7 @@ const en = {
   "connection.tokenRequired": "Access token required",
   "connection.tokenHint": "This server is protected. Enter the access token in Connection settings.",
   "game.newGameConfirm": "Start a new game?",
+  "game.resignConfirm": "Resign this game?",
   "game.vs": "vs",
 
   "status.checkmate": "Checkmate",
@@ -192,6 +195,8 @@ const fr: Record<TranslationKey, string> = {
   "nav.copyPgn": "Copier le PGN",
   "nav.takeBack": "Annuler",
   "nav.stop": "Arrêter",
+  "nav.resume": "Reprendre",
+  "nav.resign": "Abandonner",
   "nav.close": "Fermer",
   "nav.save": "Enregistrer",
   "nav.cancel": "Annuler",
@@ -292,6 +297,7 @@ const fr: Record<TranslationKey, string> = {
   "connection.tokenRequired": "Jeton d'accès requis",
   "connection.tokenHint": "Ce serveur est protégé. Saisissez le jeton d'accès dans les réglages de connexion.",
   "game.newGameConfirm": "Démarrer une nouvelle partie ?",
+  "game.resignConfirm": "Abandonner cette partie ?",
   "game.vs": "contre",
 
   "status.checkmate": "Échec et mat",

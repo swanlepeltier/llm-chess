@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { Badge, Button, Card } from "@/components/ui";
-import { CheckIcon, CopyIcon, CpuIcon, FlipIcon, PlusIcon, SparkIcon, StopIcon, UndoIcon } from "@/components/icons";
+import { CheckIcon, CopyIcon, CpuIcon, FlipIcon, PlayIcon, PlusIcon, SparkIcon, StopIcon, UndoIcon } from "@/components/icons";
 import { SideDot } from "@/components/player-panel";
 import { useApp } from "@/components/providers";
 import type { GameApi } from "@/hooks/use-game";
@@ -131,6 +131,17 @@ export function GameControls({ game }: { game: GameApi }) {
   const { t } = useApp();
   const [copied, setCopied] = useState(false);
 
+  const startNew = () => {
+    if (game.state.moves.length > 0 && !window.confirm(t("game.newGameConfirm"))) return;
+    game.newGame();
+  };
+
+  const humanSides = (["w", "b"] as Side[]).filter(
+    (side) => game.settings.players[side].kind === "human",
+  );
+  const resignSide = humanSides.length === 1 ? humanSides[0] : game.state.activeSide;
+  const canResign = !game.state.status.over && game.state.moves.length > 0 && humanSides.length > 0;
+
   const copyPgn = async () => {
     try {
       await navigator.clipboard.writeText(game.pgn);
@@ -143,7 +154,7 @@ export function GameControls({ game }: { game: GameApi }) {
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button variant="primary" onClick={game.newGame} className="flex-1 sm:flex-none">
+      <Button variant="primary" onClick={startNew} className="flex-1 sm:flex-none">
         <PlusIcon className="h-4 w-4" />
         {t("nav.newGame")}
       </Button>
@@ -162,9 +173,24 @@ export function GameControls({ game }: { game: GameApi }) {
       >
         {copied ? <CheckIcon className="h-4 w-4 text-good" /> : <CopyIcon className="h-4 w-4" />}
       </Button>
-      {game.state.thinking ? (
+      {game.state.paused ? (
+        <Button variant="primary" size="icon" onClick={game.resume} title={t("nav.resume")} aria-label={t("nav.resume")}>
+          <PlayIcon className="h-4 w-4" />
+        </Button>
+      ) : game.state.thinking ? (
         <Button variant="danger" size="icon" onClick={game.stop} title={t("nav.stop")} aria-label={t("nav.stop")}>
           <StopIcon className="h-4 w-4" />
+        </Button>
+      ) : null}
+      {canResign ? (
+        <Button
+          variant="danger"
+          size="sm"
+          onClick={() => {
+            if (window.confirm(t("game.resignConfirm"))) game.resign(resignSide);
+          }}
+        >
+          {t("nav.resign")}
         </Button>
       ) : null}
     </div>

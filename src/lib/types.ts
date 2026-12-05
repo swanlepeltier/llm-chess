@@ -184,6 +184,8 @@ export interface ChatEntry {
   elapsedMs?: number;
   /** Filled when a classic engine (not a model) played the move. */
   engine?: EngineReport;
+  /** True when the user stopped the turn before it produced a move. */
+  stopped?: boolean;
   state: "streaming" | "done" | "error";
 }
 
