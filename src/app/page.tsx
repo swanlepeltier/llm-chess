@@ -35,6 +35,8 @@ export default function Home() {
     !game.settings.connection.apiKey.trim() &&
     Object.values(game.settings.players).some((player) => player.kind === "llm");
 
+  const needsAccessToken = game.server?.accessTokenRequired && !game.settings.accessToken.trim();
+
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-30 border-b border-line bg-bg/75 backdrop-blur-xl">
@@ -102,6 +104,15 @@ export default function Home() {
             <Card className="border-accent/25 bg-accent-soft p-4">
               <p className="text-[12px] font-semibold text-ink">{t("connection.required")}</p>
               <p className="mt-1 text-[11px] leading-relaxed text-ink-soft">{t("connection.requiredHint")}</p>
+              <Button size="sm" variant="primary" className="mt-3 w-full" onClick={() => setSettingsOpen(true)}>
+                {t("connection.open")}
+              </Button>
+            </Card>
+          ) : null}
+          {needsAccessToken ? (
+            <Card className="border-warn/25 bg-warn/10 p-4">
+              <p className="text-[12px] font-semibold text-ink">{t("connection.tokenRequired")}</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-ink-soft">{t("connection.tokenHint")}</p>
               <Button size="sm" variant="primary" className="mt-3 w-full" onClick={() => setSettingsOpen(true)}>
                 {t("connection.open")}
               </Button>

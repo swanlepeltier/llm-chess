@@ -9,12 +9,16 @@
  */
 import { installEngine } from "@/lib/engine/store";
 import type { EngineInstallEvent } from "@/lib/types";
+import { guardRequest } from "@/lib/server/guard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 600;
 
 export async function POST(request: Request): Promise<Response> {
+  const denied = guardRequest(request);
+  if (denied) return denied;
+
   let id = "";
   try {
     const body = (await request.json()) as { id?: string };

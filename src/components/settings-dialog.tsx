@@ -106,6 +106,20 @@ export function SettingsDialog({
           </Field>
         )}
 
+        {game.server?.accessTokenRequired ? (
+          <Field label={t("settings.accessToken")} hint={t("settings.accessTokenHint")}>
+            <TextInput
+              type="password"
+              value={game.settings.accessToken}
+              onChange={(event) => game.updateAccessToken(event.target.value)}
+              placeholder="token…"
+              autoComplete="off"
+              spellCheck={false}
+              className="font-mono text-[12px]"
+            />
+          </Field>
+        ) : null}
+
         <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-3.5 py-2.5">
           <span className="text-[12px] text-muted">
             {game.models.length > 0 ? `${game.models.length} models` : t("settings.test")}

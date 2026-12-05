@@ -12,6 +12,7 @@ import { describeError, runMoveAgent } from "@/lib/llm/agent";
 import { ConnectionError, resolveConnection } from "@/lib/llm/connection";
 import { isPlausibleRequest } from "@/lib/llm/prompt";
 import type { AgentEvent, MoveRequest } from "@/lib/types";
+import { guardRequest } from "@/lib/server/guard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,6 +23,9 @@ function badRequest(message: string): Response {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  const denied = guardRequest(request);
+  if (denied) return denied;
+
   let body: MoveRequest;
   try {
     body = (await request.json()) as MoveRequest;

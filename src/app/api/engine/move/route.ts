@@ -9,6 +9,7 @@ import { Chess } from "chess.js";
 import { requireEngineBinary } from "@/lib/engine/store";
 import { searchBestMove } from "@/lib/engine/uci";
 import type { EngineMoveRequest, EngineMoveResponse } from "@/lib/types";
+import { guardRequest } from "@/lib/server/guard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,6 +21,9 @@ function clamp(value: unknown, min: number, max: number, fallback: number): numb
 }
 
 export async function POST(request: Request): Promise<Response> {
+  const denied = guardRequest(request);
+  if (denied) return denied;
+
   let body: EngineMoveRequest;
   try {
     body = (await request.json()) as EngineMoveRequest;

@@ -7,11 +7,15 @@
  */
 import { ConnectionError, resolveConnection } from "@/lib/llm/connection";
 import { listModels, ProviderError } from "@/lib/llm/openai";
+import { guardRequest } from "@/lib/server/guard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request): Promise<Response> {
+  const denied = guardRequest(request);
+  if (denied) return denied;
+
   let body: { baseUrl?: string; apiKey?: string; headers?: Record<string, string> };
   try {
     body = (await request.json()) as typeof body;
