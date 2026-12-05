@@ -129,10 +129,17 @@ export function PlayerCard({ side, game, onManageEngines }: { side: Side; game: 
 
   const changeKind = (kind: "human" | "llm" | "engine") => {
     const patch: Parameters<GameApi["updatePlayer"]>[1] = { kind };
-    const defaultLabels = [t("players.human"), t("players.llm"), t("players.engine"), ""];
-    if (kind === "engine" && defaultLabels.includes(player.label)) {
-      const name = engineEntry?.name;
-      if (name) patch.label = name;
+    const defaultLabels = [
+      "",
+      t("commentary.you"),
+      t("players.human"),
+      t("players.llm"),
+      t("players.engine"),
+    ];
+    if (defaultLabels.includes(player.label)) {
+      if (kind === "human") patch.label = side === "w" ? t("commentary.you") : t("players.human");
+      else if (kind === "llm") patch.label = t("players.llm");
+      else patch.label = engineEntry?.name ?? t("players.engine");
     }
     game.updatePlayer(side, patch);
   };

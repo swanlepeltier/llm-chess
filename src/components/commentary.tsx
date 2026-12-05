@@ -108,7 +108,7 @@ function EngineLine({ report }: { report: NonNullable<ChatEntry["engine"]> }) {
 function Bubble({ entry, game }: { entry: ChatEntry; game: GameApi }) {
   const { t } = useApp();
   const isError = entry.state === "error";
-  const isFallback = entry.state === "done" && !entry.text && !isError;
+  const isFallback = entry.state === "done" && !entry.text && !isError && !entry.stopped;
 
   return (
     <div className="rise">
@@ -129,6 +129,8 @@ function Bubble({ entry, game }: { entry: ChatEntry; game: GameApi }) {
           </span>
         ) : entry.engine ? (
           <EngineLine report={entry.engine} />
+        ) : entry.stopped ? (
+          <span className="text-[11.5px] text-muted">{t("commentary.interrupted")}</span>
         ) : entry.text ? (
           entry.text
         ) : entry.state === "streaming" ? (

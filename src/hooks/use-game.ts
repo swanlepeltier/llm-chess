@@ -34,10 +34,12 @@ import type {
   MoveRecord,
   MoveRequest,
   PlayerConfig,
+  PlayerKind,
   Side,
   Usage,
 } from "@/lib/types";
 import { DEFAULT_ENGINE_ID } from "@/lib/engine/manifest";
+import { rewindGame } from "@/lib/game-history";
 import { uid } from "@/lib/utils";
 import { commentaryLanguageFor, translate, type Locale } from "@/lib/i18n";
 import type { BoardMove } from "@/components/board";
@@ -135,6 +137,7 @@ interface GameState {
   activeSide: Side;
   entries: ChatEntry[];
   thinking: boolean;
+  paused: boolean;
   flipped: boolean;
   error: string | null;
 }
@@ -146,6 +149,7 @@ const initialState: GameState = {
   activeSide: "w",
   entries: [],
   thinking: false,
+  paused: false,
   flipped: false,
   error: null,
 };
@@ -378,19 +382,36 @@ export function useGame(locale: Locale) {
   );
 
   const applyPreset = useCallback((preset: Preset) => {
+    const locale = localeRef.current;
+    const relabel = (player: PlayerConfig, kind: PlayerKind, side: Side): PlayerConfig => {
+      const defaults = new Set([
+        "",
+        translate(locale, "commentary.you"),
+        translate(locale, "players.human"),
+        translate(locale, "players.llm"),
+        translate(locale, "players.engine"),
+      ]);
+      if (!defaults.has(player.label)) return { ...player, kind };
+      const label =
+        kind === "human"
+          ? side === "w"
+            ? translate(locale, "commentary.you")
+            : translate(locale, "players.human")
+          : kind === "llm"
+            ? translate(locale, "players.llm")
+            : translate(locale, "players.engine");
+      return { ...player, kind, label };
+    };
+
     setSettings((prev) => ({
       ...prev,
       players: {
-        w: { ...prev.players.w, kind: preset === "llmVsLlm" ? "llm" : "human" },
-        b: {
-          ...prev.players.b,
-          kind:
-            preset === "humanVsHuman"
-              ? "human"
-              : preset === "humanVsEngine"
-                ? "engine"
-                : "llm",
-        },
+        w: relabel(prev.players.w, preset === "llmVsLlm" ? "llm" : "human", "w"),
+        b: relabel(
+          prev.players.b,
+          preset === "humanVsHuman" ? "human" : preset === "humanVsEngine" ? "engine" : "llm",
+          "b",
+        ),
       },
     }));
   }, []);
@@ -582,7 +603,8 @@ export function useGame(locale: Locale) {
             e.id === entryId
               ? {
                   ...e,
-                  state: "error",
+                  state: aborted ? "done" : "error",
+                  stopped: aborted || undefined,
                   text: aborted ? "" : error instanceof Error ? error.message : String(error),
                   elapsedMs: Math.round(performance.now() - startedAt),
                 }
@@ -687,7 +709,8 @@ export function useGame(locale: Locale) {
           e.id === entryId
             ? {
                 ...e,
-                state: "error",
+                state: aborted ? "done" : "error",
+                stopped: aborted || undefined,
                 text: aborted ? "" : error instanceof Error ? error.message : String(error),
                 elapsedMs: Math.round(performance.now() - startedAt),
               }
@@ -703,13 +726,13 @@ export function useGame(locale: Locale) {
   /** Auto-play: whenever a non-human is to move, play. Guarded against double effect runs. */
   useEffect(() => {
     const current = stateRef.current;
-    if (current.status.over) return;
+    if (current.status.over || current.paused) return;
     const player = settingsRef.current.players[current.activeSide];
     if (player.kind === "human") return;
     if (inFlight.current === current.fen) return;
     if (player.kind === "engine") void playEngineTurn(current.fen, current.activeSide);
     else void playTurn(current.fen, current.activeSide);
-  }, [state.fen, state.status.over, state.activeSide, settings.players, playTurn, playEngineTurn]);
+  }, [state.fen, state.status.over, state.activeSide, state.paused, settings.players, playTurn, playEngineTurn]);
 
   /* ---------------------------------------------------------- human moves */
 
@@ -729,6 +752,7 @@ export function useGame(locale: Locale) {
     setState((prev) => ({
       ...prev,
       fen: applied.fen,
+      paused: false,
       moves: [
         ...prev.moves,
         {
@@ -759,38 +783,42 @@ export function useGame(locale: Locale) {
     abortRef.current?.abort();
     const current = stateRef.current;
     if (current.thinking || current.moves.length === 0) return;
-    const bothSides = Object.values(settingsRef.current.players);
-    const plies =
-      bothSides.some((p) => p.kind !== "human") && current.moves.length >= 2 ? 2 : 1;
-    const moves = current.moves.slice(0, current.moves.length - plies);
-    const fen = moves.at(-1)?.fenAfter ?? START_FEN;
+    const automated = Object.values(settingsRef.current.players).some((p) => p.kind !== "human");
+    const plies = automated && current.moves.length >= 2 ? 2 : 1;
+    const rewound = rewindGame(current.moves, current.entries, plies);
     gameId.current += 1;
     inFlight.current = null;
     setState((prev) => ({
       ...prev,
-      fen,
-      moves,
-      status: statusOf(fen, moves.map((move) => move.san)),
-      activeSide: sideToMove(fen),
+      fen: rewound.fen,
+      moves: rewound.moves,
+      status: statusOf(rewound.fen, rewound.moves.map((move) => move.san)),
+      activeSide: sideToMove(rewound.fen),
       thinking: false,
+      // A take-back against an AI must not be replayed instantly.
+      paused: automated,
       error: null,
-      entries: prev.entries.slice(0, Math.max(0, prev.entries.length - 1)),
+      entries: rewound.entries,
     }));
   }, []);
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
-    setState((prev) => ({ ...prev, thinking: false }));
+    setState((prev) => ({ ...prev, thinking: false, paused: true }));
+  }, []);
+
+  const resume = useCallback(() => {
+    setState((prev) => ({ ...prev, paused: false, error: null }));
   }, []);
 
   /** Re-run the failed turn (the last commentary bubble was an error). */
   const retry = useCallback(() => {
     const current = stateRef.current;
-    if (current.status.over) return;
+    if (current.status.over || current.paused) return;
     const player = settingsRef.current.players[current.activeSide];
     if (player.kind === "human") return;
     inFlight.current = null;
-    setState((prev) => ({ ...prev, error: null, entries: prev.entries.slice(0, -1) }));
+    setState((prev) => ({ ...prev, error: null, paused: false, entries: prev.entries.slice(0, -1) }));
     if (player.kind === "engine") void playEngineTurn(current.fen, current.activeSide);
     else void playTurn(current.fen, current.activeSide);
   }, [playTurn, playEngineTurn]);
@@ -803,18 +831,22 @@ export function useGame(locale: Locale) {
     setState((prev) => ({ ...prev, flipped: !prev.flipped }));
   }, []);
 
-  const resign = useCallback(() => {
+  const resign = useCallback((side?: Side) => {
     abortRef.current?.abort();
-    setState((prev) => ({
-      ...prev,
-      thinking: false,
-      status: {
-        over: true,
-        result: prev.activeSide === "w" ? "0-1" : "1-0",
-        reason: "resigned",
-        inCheck: prev.status.inCheck,
-      },
-    }));
+    setState((prev) => {
+      const loser = side ?? prev.activeSide;
+      return {
+        ...prev,
+        thinking: false,
+        paused: false,
+        status: {
+          over: true,
+          result: loser === "w" ? "0-1" : "1-0",
+          reason: "resigned",
+          inCheck: prev.status.inCheck,
+        },
+      };
+    });
   }, []);
 
   const nudge = useCallback((hint: string) => {
@@ -858,6 +890,7 @@ export function useGame(locale: Locale) {
     newGame,
     takeBack,
     stop,
+    resume,
     retry,
     dismissError,
     flip,
