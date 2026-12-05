@@ -371,12 +371,20 @@ export function PlayerCard({ side, game, onManageEngines }: { side: Side; game: 
 
 const PRESETS: {
   id: Preset;
-  key: "players.preset.llmVsLlm" | "players.preset.humanVsLlm" | "players.preset.humanVsHuman" | "players.preset.humanVsEngine";
+  key:
+    | "players.preset.llmVsLlm"
+    | "players.preset.humanVsLlm"
+    | "players.preset.humanVsHuman"
+    | "players.preset.humanVsEngine"
+    | "players.preset.llmVsEngine"
+    | "players.preset.engineVsEngine";
 }[] = [
   { id: "humanVsLlm", key: "players.preset.humanVsLlm" },
   { id: "llmVsLlm", key: "players.preset.llmVsLlm" },
   { id: "humanVsEngine", key: "players.preset.humanVsEngine" },
   { id: "humanVsHuman", key: "players.preset.humanVsHuman" },
+  { id: "llmVsEngine", key: "players.preset.llmVsEngine" },
+  { id: "engineVsEngine", key: "players.preset.engineVsEngine" },
 ];
 
 export function Presets({ game }: { game: GameApi }) {
@@ -384,17 +392,20 @@ export function Presets({ game }: { game: GameApi }) {
   const kinds = [game.settings.players.w.kind, game.settings.players.b.kind];
   const bothHuman = kinds.every((kind) => kind === "human");
   const bothLlm = kinds.every((kind) => kind === "llm");
+  const bothEngine = kinds.every((kind) => kind === "engine");
   const humanAndEngine = kinds.includes("human") && kinds.includes("engine");
-  // Mixed setups (model vs engine) are legitimate but match no shortcut.
+  const modelAndEngine = kinds.includes("llm") && kinds.includes("engine");
   const active: Preset | null = bothHuman
     ? "humanVsHuman"
     : bothLlm
       ? "llmVsLlm"
-      : humanAndEngine
-        ? "humanVsEngine"
-        : kinds.includes("engine")
-          ? null
-          : "humanVsLlm";
+      : bothEngine
+        ? "engineVsEngine"
+        : humanAndEngine
+          ? "humanVsEngine"
+          : modelAndEngine
+            ? "llmVsEngine"
+            : "humanVsLlm";
 
   return (
     <Card className="p-2.5">

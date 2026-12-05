@@ -20,6 +20,8 @@ export interface EngineAsset {
   binary: string;
   /** Download size in MB. */
   sizeMb: number;
+  /** SHA-256 of the downloaded bytes, from the GitHub release digest. */
+  sha256?: string;
 }
 
 export interface EngineManifestEntry {
@@ -55,18 +57,21 @@ export const ENGINE_MANIFEST: EngineManifestEntry[] = [
         archive: "tar.gz",
         binary: "^stockfish-linux-x86-64-universal$",
         sizeMb: 81,
+        sha256: "9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f",
       },
       "linux-arm64": {
         url: "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-arm64-universal.tar.gz",
         archive: "tar.gz",
         binary: "^stockfish-linux-arm64-universal$",
         sizeMb: 80,
+        sha256: "fe26cfd1d9db4c8af3d21e24d9ff34cacb31c1f940085a7583da11796f2bac01",
       },
       "darwin-arm64": {
         url: "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-macos-universal.tar.gz",
         archive: "tar.gz",
         binary: "^stockfish-macos-universal$",
         sizeMb: 82,
+        sha256: "a1f0e3bcc5a6927a11fe6fc8e54a779754645f3c2bae2cf13420fd1957adaa77",
       },
       "darwin-x64": {
         url: "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-macos-universal.tar.gz",
@@ -79,6 +84,7 @@ export const ENGINE_MANIFEST: EngineManifestEntry[] = [
         archive: "zip",
         binary: "^stockfish-windows-x86-64-universal\\.exe$",
         sizeMb: 81,
+        sha256: "3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7",
       },
     },
   },
@@ -97,18 +103,21 @@ export const ENGINE_MANIFEST: EngineManifestEntry[] = [
         archive: "file",
         binary: "^viridithas",
         sizeMb: 58,
+        sha256: "eb53de2fde546f3ba294407e3e8986dc3859bb1818f2ef4cf2fd85d077779973",
       },
       "darwin-arm64": {
         url: "https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-macos-aarch64",
         archive: "file",
         binary: "^viridithas",
         sizeMb: 57,
+        sha256: "9ab84379f0241d94f926666eef8385ab032c585bb3055f27a3fbae423b75fd41",
       },
       "win32-x64": {
         url: "https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-win-x86-64-v3.exe",
         archive: "file",
         binary: "^viridithas",
         sizeMb: 57,
+        sha256: "c7fa86b2b46fe1c34b0ea3715ad3b4a61d3d984ec63d50b1d6b4f187332fbc51",
       },
     },
   },
@@ -128,12 +137,14 @@ export const ENGINE_MANIFEST: EngineManifestEntry[] = [
         archive: "file",
         binary: "^shashchess.*universal$",
         sizeMb: 14,
+        sha256: "4bdf0907a31396218b9f63ad55e66e08f6c250ac89e53ef9d7b4d68ef9805c87",
       },
       "win32-x64": {
         url: "https://github.com/amchess/ShashChess/releases/download/42.3/ShashChess42.3-universal.exe",
         archive: "file",
         binary: "^shashchess.*universal\\.exe$",
         sizeMb: 17,
+        sha256: "2a3cbd0676367229c5877a4777fbc07c2f5ec3ac4f25a34bc7a5a29723a07912",
       },
     },
   },

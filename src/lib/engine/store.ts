@@ -6,6 +6,7 @@
  * theory corpus. Users can also drop an executable there by hand — anything
  * named `engine` inside `<dir>/<id>/` is picked up as installed.
  */
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
@@ -194,6 +195,11 @@ function pickBinary(files: string[], asset: EngineAsset): string | null {
   return candidates[0];
 }
 
+/** Hard ceiling for one engine asset: 60% headroom over the advertised size. */
+export function maxDownloadBytes(asset: EngineAsset): number {
+  return Math.min(512 * 1024 * 1024, Math.ceil(asset.sizeMb * 1024 * 1024 * 1.6) + 8 * 1024 * 1024);
+}
+
 async function download(
   asset: EngineAsset,
   target: string,
@@ -204,14 +210,22 @@ async function download(
   if (!response.ok || !response.body) {
     throw new Error(`Download failed (HTTP ${response.status}) for ${asset.url}`);
   }
-  const total = Number(response.headers.get("content-length") ?? 0) || asset.sizeMb * 1024 * 1024;
+  const limit = maxDownloadBytes(asset);
+  const advertised = Number(response.headers.get("content-length") ?? 0);
+  if (Number.isFinite(advertised) && advertised > limit) {
+    throw new Error(`Download is larger than the ${Math.round(limit / 1024 / 1024)} MB safety limit.`);
+  }
+  const total = advertised || asset.sizeMb * 1024 * 1024;
+  const hash = createHash("sha256");
   const handle = await fsp.open(target, "w");
   let received = 0;
   let lastReport = 0;
   try {
     for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
       await handle.write(chunk);
+      hash.update(chunk);
       received += chunk.byteLength;
+      if (received > limit) throw new Error("Download exceeded its safety limit.");
       const now = Date.now();
       if (now - lastReport > 250) {
         lastReport = now;
@@ -223,6 +237,12 @@ async function download(
   }
   onEvent?.({ type: "progress", received, total });
   if (received < 1024) throw new Error("Downloaded file is empty.");
+  if (asset.sha256) {
+    const actual = hash.digest("hex");
+    if (actual !== asset.sha256.toLowerCase()) {
+      throw new Error(`Checksum mismatch for ${asset.url}: expected ${asset.sha256}, got ${actual}.`);
+    }
+  }
 }
 
 /** Install one engine. Concurrent calls for the same id share one download. */

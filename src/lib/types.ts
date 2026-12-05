@@ -72,7 +72,7 @@ export interface EngineConfig {
 export interface EngineReport {
   name: string;
   depth?: number;
-  /** Centipawns or mate distance, from the engine's point of view. */
+  /** Centipawns or mate distance, always from White's point of view. */
   score?: { type: "cp" | "mate"; value: number };
   /** Principal variation, in UCI (`e2e4 e7e5 …`). */
   pv: string[];

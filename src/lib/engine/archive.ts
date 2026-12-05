@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 
-const MAX_TOTAL_BYTES = 1_500 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 512 * 1024 * 1024;
 const MAX_ENTRIES = 4096;
 
 /** Normalise an archive entry name; refuse absolute paths and `..` escapes. */
@@ -108,6 +108,8 @@ function extractZip(data: Buffer, destDir: string): string[] {
     throw new Error("Zip64 archives are not supported.");
   }
 
+  if (count > MAX_ENTRIES) throw new Error("Archive contains too many files.");
+
   const written: string[] = [];
   const budget = { left: MAX_TOTAL_BYTES };
   let cursor = cdOffset;
@@ -135,9 +137,11 @@ function extractZip(data: Buffer, destDir: string): string[] {
     const start = localOffset + 30 + localNameLength + localExtraLength;
     const raw = data.subarray(start, start + compressedSize);
 
+    if (uncompressedSize > budget.left) throw new Error("Archive is larger than the extraction budget.");
+
     let content: Buffer;
     if (method === 0) content = raw;
-    else if (method === 8) content = zlib.inflateRawSync(raw);
+    else if (method === 8) content = zlib.inflateRawSync(raw, { maxOutputLength: budget.left });
     else throw new Error(`Unsupported zip compression method ${method}.`);
     writeEntry(destDir, name, content, written, budget);
   }
