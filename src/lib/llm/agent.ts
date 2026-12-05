@@ -132,6 +132,7 @@ export async function runMoveAgent(
 ): Promise<void> {
   const llm = req.player.llm;
   const tools = toolsFor(llm);
+  const deadline = Date.now() + 240_000;
   const usage: Usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   let toolCallsUsed = 0;
 
@@ -161,6 +162,7 @@ export async function runMoveAgent(
         temperature: llm.temperature,
         maxTokens: llm.maxTokens,
         reasoning: llm.reasoning,
+        deadline,
         tools: allowTools ? tools : undefined,
         responseFormat: useSchema
           ? moveSchema(req.legalMoves, llm.commentaryLanguage || "English")

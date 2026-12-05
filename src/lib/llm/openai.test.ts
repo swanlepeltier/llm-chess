@@ -106,6 +106,47 @@ describe("streamCompletion", () => {
     expect(result.content).toContain("e4");
   });
 
+  it("retries a transient 429 after Retry-After", async () => {
+    const fetchMock = vi.fn(async () => {
+      if (fetchMock.mock.calls.length === 1) {
+        return new Response(JSON.stringify({ error: { message: "slow down" } }), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "0.01" },
+        });
+      }
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await streamCompletion({ ...options, model: "legacy-model" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.content).toBe("ok");
+  });
+
+  it("parses CRLF SSE frames incrementally", async () => {
+    const body =
+      'data: {"choices":[{"delta":{"content":"he"}}]}\r\n\r\n' +
+      'data: {"choices":[{"delta":{"content":"llo"}}]}\r\n\r\n' +
+      "data: [DONE]\r\n\r\n";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } })),
+    );
+    const result = await streamCompletion({ ...options, model: "legacy-model" });
+    expect(result.content).toBe("hello");
+  });
+
+  it("stops before calling the provider when the deadline has passed", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(streamCompletion({ ...options, deadline: Date.now() - 1 })).rejects.toMatchObject({
+      status: 408,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("does not retry a 404", async () => {
     const fetchMock = vi.fn(async () => new Response("missing", { status: 404 }));
     vi.stubGlobal("fetch", fetchMock);

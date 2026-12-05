@@ -64,14 +64,24 @@ export async function POST(request: Request): Promise<Response> {
         const data = event === "[DONE]" ? "[DONE]" : JSON.stringify(event);
         controller.enqueue(encoder.encode(`data: ${data}\n\n`));
       };
-      // Keep proxies (nginx, Cloudflare) from buffering the stream.
+      // Keep proxies (nginx, Cloudflare) from buffering the stream, and send a
+      // comment every 15 s so an idle model does not look like a dead socket.
       controller.enqueue(encoder.encode(": open\n\n"));
+      const heartbeat = setInterval(() => {
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(": ping\n\n"));
+        } catch {
+          closed = true;
+        }
+      }, 15_000);
 
       try {
         await runMoveAgent(payload, send, request.signal);
       } catch (error) {
         if (!request.signal.aborted) send({ type: "error", message: describeError(error) });
       } finally {
+        clearInterval(heartbeat);
         send("[DONE]");
         closed = true;
         try {
