@@ -88,13 +88,18 @@ unavailable, play from the principles above. Tools are a precision aid, never a 
 Think in your reasoning channel. The player only sees "comment".`;
 }
 
-function phaseOf(fen: string): string {
-  const game = new Chess(fen);
-  const ply = game.history().length;
+/** Plies already played when `side` is about to move on `moveNumber`. */
+export function plyOf(moveNumber: number, side: "w" | "b"): number {
+  return Math.max(0, (moveNumber - 1) * 2 + (side === "b" ? 1 : 0));
+}
+
+/** Opening, middlegame or endgame, from the move count and the material left. */
+export function phaseOf(fen: string, ply: number): string {
   const material = materialOf(fen);
   const heavy = material.white + material.black;
+  const queens = (fen.split(" ")[0].match(/[qQ]/g) ?? []).length;
+  if (heavy <= 24 || queens === 0) return "endgame";
   if (ply < 16) return "opening";
-  if (heavy <= 24 || (!game.get("d1") && !game.get("d8"))) return "endgame";
   return "middlegame";
 }
 
@@ -111,6 +116,7 @@ export function buildUserPrompt(req: MoveRequest): string {
   const fen = req.fen;
   const game = new Chess(fen);
   const inCheck = game.isCheck();
+  const ply = plyOf(req.moveNumber || moveNumber(fen), side);
 
   const legal = req.legalMoves.map((m) => m.san);
   const history = req.pgn.trim() || "(no moves yet)";
@@ -122,7 +128,7 @@ export function buildUserPrompt(req: MoveRequest): string {
   return `## POSITION
 FEN: ${fen}
 You play: ${colour} — move ${moveNumber(fen)}${side === "w" ? "." : "..."}${inCheck ? " — YOU ARE IN CHECK" : ""}
-Game phase: ${phaseOf(fen)} · ${describeMaterial(fen)}
+Game phase: ${phaseOf(fen, ply)} (ply ${ply}) · ${describeMaterial(fen)}
 
 ## LEGAL MOVES (choose exactly one string, copy it verbatim)
 ${legal.join(", ")}
