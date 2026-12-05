@@ -13,6 +13,7 @@ import path from "node:path";
 import type { EngineCatalogEntry, EngineInstallEvent } from "@/lib/types";
 import { extractArchive } from "./archive";
 import { ENGINE_MANIFEST, type EngineAsset, type EngineManifestEntry, type EnginePlatform } from "./manifest";
+import { displayPath } from "@/lib/paths";
 import { probeEngine } from "./uci";
 
 const inFlight = new Map<string, Promise<EngineCatalogEntry>>();
@@ -132,7 +133,6 @@ function entryFor(manifest: EngineManifestEntry): EngineCatalogEntry {
     elo: manifest.elo,
     installed: binaryPath !== null,
     sizeMb: asset?.sizeMb,
-    binaryPath: binaryPath ?? undefined,
     manual: binaryPath !== null && meta === null,
   };
   if (!asset && platform === "unsupported") {
@@ -161,11 +161,10 @@ export function engineCatalog(): { platform: string; dir: string; engines: Engin
       homepage: "",
       blurb: "",
       installed: true,
-      binaryPath,
       manual: true,
     });
   }
-  return { platform: platformKey(), dir: enginesDir(), engines };
+  return { platform: platformKey(), dir: displayPath(enginesDir()), engines };
 }
 
 export function catalogEntry(id: string): EngineCatalogEntry | null {

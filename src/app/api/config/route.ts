@@ -19,7 +19,6 @@ export async function GET(): Promise<Response> {
     knowledge: {
       available: kb.available,
       topics: kb.topics,
-      dir: kb.dir,
       titles: kb.titles,
     },
   });
