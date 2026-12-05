@@ -8,7 +8,7 @@ import { GameControls, MoveList, PlayerBar, StatusBanner } from "@/components/ga
 import { PlayerCard, Presets } from "@/components/player-panel";
 import { SettingsDialog } from "@/components/settings-dialog";
 import { Modal } from "@/components/ui";
-import { Badge, Button, Card } from "@/components/ui";
+import { Button, Card } from "@/components/ui";
 import { AlertIcon, BookIcon, CpuIcon, MoonIcon, SettingsIcon, SunIcon } from "@/components/icons";
 import { useApp } from "@/components/providers";
 import { useGame } from "@/hooks/use-game";
@@ -99,9 +99,6 @@ export default function Home() {
                 <span className="font-mono">{game.server.knowledge.topics}</span>
               </button>
             ) : null}
-            <Badge tone="neutral" className="hidden font-mono sm:inline-flex">
-              GPL-3.0
-            </Badge>
             <Button
               variant="ghost"
               size="icon"
