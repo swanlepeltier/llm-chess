@@ -35,6 +35,7 @@ export class ProviderError extends Error {
     message: string,
     readonly status: number,
     readonly detail?: string,
+    readonly param?: string,
   ) {
     super(message);
     this.name = "ProviderError";
@@ -89,97 +90,174 @@ function reasoningPayload(level: ReasoningLevel, baseUrl: string): Record<string
   return { reasoning_effort: level };
 }
 
-interface PayloadVariant {
-  payload: Record<string, unknown>;
-  dropped?: string;
+/** OpenAI reasoning models (o1/o3/o4, GPT-5) reject sampling parameters. */
+export function isReasoningModel(model: string): boolean {
+  return /(^|\/)(o[1-9]|gpt-5)/i.test(model);
 }
 
-/** Ordered from richest to most compatible; a 400 falls through to the next. */
-function payloadVariants(opts: StreamOptions): PayloadVariant[] {
-  const base: Record<string, unknown> = {
+export type Payload = Record<string, unknown>;
+
+/**
+ * Richest payload the caller asked for. The endpoint may reject individual
+ * fields; `degradePayload` removes exactly the one it complained about.
+ */
+export function buildPayload(opts: StreamOptions): Payload {
+  const reasoningModel = isReasoningModel(opts.model);
+  const payload: Payload = {
     model: opts.model,
     messages: opts.messages,
     stream: true,
     stream_options: { include_usage: true },
-    temperature: opts.temperature,
-    max_tokens: opts.maxTokens,
   };
-  const withTools = opts.tools && opts.tools.length > 0 ? { tools: opts.tools, tool_choice: "auto" } : {};
-  const withFormat = opts.responseFormat ? { response_format: opts.responseFormat } : {};
-  const withReasoning = reasoningPayload(opts.reasoning, opts.connection.baseUrl);
-
-  const variants: PayloadVariant[] = [
-    { payload: { ...base, ...withTools, ...withFormat, ...withReasoning } },
-  ];
-  if (opts.responseFormat) {
-    variants.push({ payload: { ...base, ...withTools, ...withReasoning }, dropped: "structured output" });
+  payload[reasoningModel ? "max_completion_tokens" : "max_tokens"] = opts.maxTokens;
+  if (!reasoningModel) payload.temperature = opts.temperature;
+  if (opts.tools && opts.tools.length > 0) {
+    payload.tools = opts.tools;
+    payload.tool_choice = "auto";
   }
-  if (opts.reasoning !== "off") {
-    variants.push({ payload: { ...base, ...withTools, ...withFormat }, dropped: "reasoning effort" });
-    variants.push({ payload: { ...base, ...withTools }, dropped: "reasoning effort + structured output" });
-  }
-  return variants;
+  if (opts.responseFormat) payload.response_format = opts.responseFormat;
+  Object.assign(payload, reasoningPayload(opts.reasoning, opts.connection.baseUrl));
+  return payload;
 }
 
 function isRetryableStatus(status: number): boolean {
-  // 400/422 = unsupported parameter. Anything else (401, 404, 429, 5xx) is a
-  // real error the user must see.
-  return status === 400 || status === 422 || status === 404 || status === 405;
+  // 400/405/422 = the endpoint rejected a parameter or a route variant.
+  // 401, 403, 404 and 429 are meaningful errors the user must see (429 is
+  // retried a few times by the caller, see streamCompletion).
+  return status === 400 || status === 422 || status === 405;
 }
 
-async function readError(res: Response): Promise<string> {
+interface ErrorDetail {
+  message: string;
+  param?: string;
+}
+
+async function readError(res: Response): Promise<ErrorDetail> {
   const raw = await res.text().catch(() => "");
   try {
-    const json = JSON.parse(raw) as { error?: { message?: string } | string; message?: string };
-    if (typeof json.error === "string") return json.error;
-    if (json.error?.message) return json.error.message;
-    if (json.message) return json.message;
+    const json = JSON.parse(raw) as {
+      error?: { message?: string; param?: string } | string;
+      message?: string;
+      param?: string;
+    };
+    if (typeof json.error === "string") return { message: json.error };
+    if (json.error?.message) return { message: json.error.message, param: json.error.param };
+    if (json.message) return { message: json.message, param: json.param };
   } catch {
     /* raw text below */
   }
-  return raw.slice(0, 400) || `HTTP ${res.status}`;
+  return { message: raw.slice(0, 400) || `HTTP ${res.status}` };
 }
 
 /**
- * Run one streaming completion. Retries with a degraded payload when the
- * endpoint rejects an optional parameter, so a minimal OpenAI clone still works.
+ * Remove (or swap) the single field the endpoint rejected. Returns a label for
+ * the change, or `null` when nothing can be degraded any further.
+ */
+export function degradePayload(payload: Payload, error: ProviderError): string | null {
+  const text = `${error.param ?? ""} ${error.message}`.toLowerCase();
+
+  if (/response_format|json_schema|structured/.test(text) && "response_format" in payload) {
+    delete payload.response_format;
+    return "structured output";
+  }
+  if (/tool_choice/.test(text) && "tool_choice" in payload) {
+    delete payload.tool_choice;
+    return "tool choice";
+  }
+  if (/tool/.test(text) && "tools" in payload) {
+    delete payload.tools;
+    delete payload.tool_choice;
+    return "tools";
+  }
+  if (/stream_options/.test(text) && "stream_options" in payload) {
+    delete payload.stream_options;
+    return "stream options";
+  }
+  if (/reasoning/.test(text) && ("reasoning_effort" in payload || "reasoning" in payload)) {
+    delete payload.reasoning_effort;
+    delete payload.reasoning;
+    return "reasoning effort";
+  }
+  if (/temperature/.test(text) && "temperature" in payload) {
+    delete payload.temperature;
+    return "temperature";
+  }
+  if (/max_completion_tokens/.test(text) && "max_completion_tokens" in payload) {
+    delete payload.max_completion_tokens;
+    return "max completion tokens";
+  }
+  if (/max_tokens/.test(text)) {
+    if ("max_tokens" in payload) {
+      payload.max_completion_tokens = payload.max_tokens;
+      delete payload.max_tokens;
+      return "max_completion_tokens";
+    }
+    if ("max_completion_tokens" in payload) {
+      delete payload.max_completion_tokens;
+      return "max tokens";
+    }
+  }
+
+  // Unknown rejection: drop optional features in decreasing order of impact.
+  for (const [field, label] of [
+    ["response_format", "structured output"],
+    ["tools", "tools"],
+    ["reasoning_effort", "reasoning effort"],
+    ["reasoning", "reasoning effort"],
+    ["stream_options", "stream options"],
+    ["temperature", "temperature"],
+  ] as const) {
+    if (field in payload) {
+      delete payload[field];
+      if (field === "tools") delete payload.tool_choice;
+      return label;
+    }
+  }
+  return null;
+}
+
+const MAX_DEGRADATIONS = 6;
+
+/**
+ * Run one streaming completion. When the endpoint rejects an optional
+ * parameter, remove exactly that parameter and retry, so a minimal OpenAI clone
+ * still works without guessing a fixed list of payload variants.
  */
 export async function streamCompletion(opts: StreamOptions): Promise<StreamResult> {
-  const variants = payloadVariants(opts);
+  const payload = buildPayload(opts);
   const degraded: string[] = [];
   let lastError: ProviderError | null = null;
 
-  for (let i = 0; i < variants.length; i++) {
-    const variant = variants[i];
+  for (let attempt = 0; attempt <= MAX_DEGRADATIONS; attempt++) {
     try {
-      const result = await runOnce(opts, variant);
+      const result = await runOnce(opts, payload);
       result.degraded = [...degraded];
       return result;
     } catch (error) {
-      if (error instanceof ProviderError && isRetryableStatus(error.status) && i < variants.length - 1) {
-        if (variant.dropped) degraded.push(variant.dropped);
-        lastError = error;
-        continue;
-      }
-      throw error;
+      if (!(error instanceof ProviderError) || !isRetryableStatus(error.status)) throw error;
+      lastError = error;
+      const change = degradePayload(payload, error);
+      if (!change || attempt === MAX_DEGRADATIONS) throw error;
+      degraded.push(change);
     }
   }
   throw lastError ?? new ProviderError("Provider request failed", 500);
 }
 
-async function runOnce(opts: StreamOptions, variant: PayloadVariant): Promise<StreamResult> {
+async function runOnce(opts: StreamOptions, payload: Payload): Promise<StreamResult> {
   const timeout = AbortSignal.timeout(240_000);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
 
   const res = await fetch(endpoint(opts.connection.baseUrl, "/chat/completions"), {
     method: "POST",
     headers: headersFor(opts.connection, true),
-    body: JSON.stringify(variant.payload),
+    body: JSON.stringify(payload),
     signal,
   });
 
   if (!res.ok) {
-    throw new ProviderError(await readError(res), res.status);
+    const detail = await readError(res);
+    throw new ProviderError(detail.message, res.status, undefined, detail.param);
   }
 
   // Some servers ignore `stream: true` and answer with plain JSON.
@@ -334,7 +412,10 @@ export async function listModels(connection: ConnectionConfig): Promise<string[]
     headers: headersFor(connection, false),
     signal: AbortSignal.timeout(20_000),
   });
-  if (!res.ok) throw new ProviderError(await readError(res), res.status);
+  if (!res.ok) {
+    const detail = await readError(res);
+    throw new ProviderError(detail.message, res.status, undefined, detail.param);
+  }
   const json = (await res.json()) as { data?: { id?: string }[] };
   return (json.data ?? [])
     .map((m) => m.id)
