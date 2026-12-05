@@ -38,3 +38,6 @@ engines/
 
 # test artefacts
 .test-output/
+
+# test artefacts
+coverage/
