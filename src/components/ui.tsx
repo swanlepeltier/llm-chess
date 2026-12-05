@@ -28,9 +28,9 @@ const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
 };
 
 const BUTTON_SIZES: Record<ButtonSize, string> = {
-  sm: "h-8 px-3 text-[13px]",
+  sm: "h-9 px-3 text-[13px] sm:h-8",
   md: "h-10 px-4 text-sm",
-  icon: "h-9 w-9",
+  icon: "h-11 w-11 lg:h-10 lg:w-10",
 };
 
 export function Button({
@@ -340,7 +340,7 @@ export function Modal({
         aria-label={title}
         tabIndex={-1}
         className={cn(
-          "rise relative w-full rounded-3xl border border-line bg-surface p-6 shadow-[var(--shadow-pop)] outline-none",
+          "rise relative max-h-[calc(100dvh-1.5rem)] w-full overflow-y-auto rounded-3xl border border-line bg-surface p-5 shadow-[var(--shadow-pop)] outline-none sm:p-6",
           width,
         )}
       >
