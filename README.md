@@ -215,10 +215,26 @@ Server-side environment variables (`.env.local` or the container):
 | `LLM_CHESS_ENGINES_DIR`   | per-user data dir   | Where classic engines are installed (never in the repo)     |
 | `LLM_CHESS_MAX_TOOL_CALLS`| `8`                 | Tool calls allowed per move                                 |
 | `LLM_CHESS_ALLOWED_HOSTS` | —                   | Comma-separated egress allow-list for the proxy (anti-SSRF) |
+| `LLM_CHESS_ACCESS_TOKEN`  | —                   | Require a bearer token on every API route except `/api/config` |
+| `LLM_CHESS_RATE_LIMIT`    | `0`                 | Requests per minute per IP (0 disables the in-memory limiter) |
+
+`LLM_CHESS_API_KEY` is only sent to `LLM_CHESS_BASE_URL`. If the key is set
+without a pinned base URL, the server refuses the request instead of forwarding
+its key to a browser-chosen host. The same rule applies to `/api/models`.
 
 When `LLM_CHESS_API_KEY` is set the connection dialog hides the key field, so a
 self-hosted deployment can put the key in the container and hand the URL to
 anyone.
+
+## Tests and lint
+
+```bash
+npm test          # Vitest: chess rules, agent parsing, request validation, guard
+npm run lint      # ESLint (Next.js config)
+npm run typecheck
+```
+
+CI runs all four (lint, typecheck, tests, build) on every push and pull request.
 
 ## Deploy with Docker
 
@@ -236,16 +252,23 @@ docker run -p 3000:3000 \
 ```
 
 Mount a volume for `LLM_CHESS_ENGINES_DIR` if you want the engines you download
-from the UI to survive a container restart.
+from the UI to survive a container restart. The image is Debian-based (glibc):
+official Stockfish, Viridithas and ShashChess builds are dynamically linked
+against glibc and cannot run on Alpine/musl.
 
 ## Security notes
 
 - The app is a **proxy**: `/api/play` forwards the prompt to the endpoint you
-  configured. Anyone who can reach the app can spend your API credits — put it
-  behind authentication or an IP allow-list if you expose it.
+  configured. Anyone who can reach the app can spend your API credits. Set
+  `LLM_CHESS_ACCESS_TOKEN` (the UI asks for it), or put the app behind a
+  reverse-proxy password, before exposing it. `LLM_CHESS_RATE_LIMIT` adds a
+  best-effort per-IP brake.
 - Keys entered in the UI live in `localStorage`; a server-side key
   (`LLM_CHESS_API_KEY`) never leaves the server. The key is never logged.
-- Set `LLM_CHESS_ALLOWED_HOSTS` to restrict which hosts the proxy may call.
+- Set `LLM_CHESS_ALLOWED_HOSTS` to restrict which hosts the proxy may call; it
+  is enforced on `/api/play` **and** `/api/models`.
+- A server key is pinned to `LLM_CHESS_BASE_URL`; browser-chosen endpoints only
+  ever receive the browser's own key.
 - The theory reader only opens files inside the configured corpus directory.
 - The engines panel downloads **only** the URLs pinned in
   `src/lib/engine/manifest.ts`, unpacks them with path-escape protection, and
