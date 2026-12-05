@@ -16,6 +16,17 @@ describe("chess helpers", () => {
     expect(applyMove(START_FEN, "e5")).toBeNull();
   });
 
+  it("detects threefold repetition from the move history", () => {
+    const history = ["Nf3", "Nf6", "Ng1", "Ng8", "Nf3", "Nf6", "Ng1", "Ng8"];
+    const game = new Chess();
+    for (const san of history) game.move(san);
+    const status = statusOf(game.fen(), history);
+    expect(status.over).toBe(true);
+    expect(status.reason).toBe("threefold-repetition");
+    expect(status.result).toBe("1/2-1/2");
+    expect(statusOf(game.fen()).over).toBe(false);
+  });
+
   it("reports checkmate", () => {
     const game = new Chess();
     for (const san of ["f3", "e5", "g4", "Qh4#"]) game.move(san);

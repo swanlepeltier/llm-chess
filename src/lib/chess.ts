@@ -60,9 +60,26 @@ export function applyMove(
   }
 }
 
+/**
+ * Rebuild the game from its SAN history so history-dependent rules
+ * (threefold repetition, fifty-move clock, insufficient material) work.
+ * Falls back to the bare position when the history does not reproduce it.
+ */
+function positionWithHistory(fen: string, history: string[]): Chess {
+  if (history.length === 0) return new Chess(fen);
+  const game = new Chess();
+  try {
+    for (const san of history) game.move(san);
+  } catch {
+    return new Chess(fen);
+  }
+  const position = (value: string) => value.split(" ").slice(0, 4).join(" ");
+  return position(game.fen()) === position(fen) ? game : new Chess(fen);
+}
+
 /** Result + reason, mirroring the PGN result field. */
-export function statusOf(fen: string): GameStatus {
-  const game = new Chess(fen);
+export function statusOf(fen: string, history: string[] = []): GameStatus {
+  const game = positionWithHistory(fen, history);
   const inCheck = game.isCheck();
   if (game.isCheckmate()) {
     return {
@@ -141,7 +158,7 @@ export function toPgn(
     "Black",
     black,
     "Result",
-    statusOf(game.fen()).result,
+    statusOf(game.fen(), moves.map((move) => move.san)).result,
   );
   return game.pgn();
 }
