@@ -9,9 +9,9 @@
  * key sent by the client is used as a pass-through proxy.
  */
 import { describeError, runMoveAgent } from "@/lib/llm/agent";
+import { ConnectionError, resolveConnection } from "@/lib/llm/connection";
 import { isPlausibleRequest } from "@/lib/llm/prompt";
 import type { AgentEvent, MoveRequest } from "@/lib/types";
-import { isHttpUrl } from "@/lib/utils";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,38 +19,6 @@ export const maxDuration = 300;
 
 function badRequest(message: string): Response {
   return Response.json({ error: message }, { status: 400 });
-}
-
-/**
- * Optional egress allow-list: when `LLM_CHESS_ALLOWED_HOSTS` is set, the browser
- * cannot make the server call arbitrary hosts (basic SSRF protection).
- */
-function assertAllowed(baseUrl: string): void {
-  if (!isHttpUrl(baseUrl)) throw new Error("Invalid base URL — expected http(s)://…/v1");
-  const allowList = (process.env.LLM_CHESS_ALLOWED_HOSTS ?? "")
-    .split(",")
-    .map((h) => h.trim().toLowerCase())
-    .filter(Boolean);
-  if (allowList.length === 0) return;
-  const host = new URL(baseUrl).host.toLowerCase();
-  if (!allowList.some((allowed) => host === allowed || host.endsWith(`.${allowed}`))) {
-    throw new Error(`Host ${host} is not in LLM_CHESS_ALLOWED_HOSTS.`);
-  }
-}
-
-function extraHeaders(): Record<string, string> {
-  const raw = process.env.LLM_CHESS_HEADERS?.trim();
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    return Object.fromEntries(
-      Object.entries(parsed)
-        .filter(([, v]) => typeof v === "string")
-        .map(([k, v]) => [k, String(v)]),
-    );
-  } catch {
-    return {};
-  }
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -64,26 +32,23 @@ export async function POST(request: Request): Promise<Response> {
   const problem = isPlausibleRequest(body);
   if (problem) return badRequest(problem);
 
-  const baseUrl = (process.env.LLM_CHESS_BASE_URL || body.connection?.baseUrl || "").trim();
-  const apiKey = process.env.LLM_CHESS_API_KEY || body.connection?.apiKey || "";
   const model = body.player.llm.model || process.env.LLM_CHESS_MODEL || "";
-
-  if (!baseUrl) return badRequest("No API base URL configured.");
   if (!model) return badRequest("No model selected.");
+
+  let connection;
   try {
-    assertAllowed(baseUrl);
+    connection = resolveConnection(body.connection);
   } catch (error) {
-    return badRequest(error instanceof Error ? error.message : "Invalid base URL.");
+    if (error instanceof ConnectionError) {
+      return Response.json({ error: error.message }, { status: error.status });
+    }
+    return badRequest(error instanceof Error ? error.message : "Invalid connection.");
   }
 
   const payload: MoveRequest = {
     ...body,
     player: { ...body.player, llm: { ...body.player.llm, model } },
-    connection: {
-      baseUrl,
-      apiKey,
-      headers: { ...extraHeaders(), ...(body.connection?.headers ?? {}) },
-    },
+    connection,
   };
 
   const encoder = new TextEncoder();
