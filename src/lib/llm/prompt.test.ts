@@ -38,6 +38,10 @@ describe("phaseOf", () => {
     expect(phaseOf(START, 0)).toBe("opening");
     expect(phaseOf(MIDDLEGAME, 18)).toBe("middlegame");
     expect(phaseOf("8/8/8/4k3/8/4K3/8/8 w - - 0 40", 78)).toBe("endgame");
+    // A queen trade on move 4 is a middlegame, not an endgame.
+    expect(phaseOf("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR w KQkq - 0 5", 8)).toBe(
+      "middlegame",
+    );
   });
 
   it("derives plies from the move number and side", () => {

@@ -158,7 +158,7 @@ export function Segmented<T extends string>({
             onClick={() => onChange(option.value)}
             className={cn(
               "flex-1 rounded-lg font-medium transition-all duration-150",
-              size === "sm" ? "h-7 px-2 text-[12px]" : "h-9 px-3 text-[13px]",
+              size === "sm" ? "h-10 px-2 text-[12px] sm:h-7" : "h-10 px-3 text-[13px] sm:h-9",
               active
                 ? "bg-surface text-ink shadow-[0_1px_2px_rgb(0_0_0/0.08)]"
                 : "text-muted hover:text-ink",
@@ -311,8 +311,28 @@ export function Modal({
 
   useEffect(() => {
     if (!open) return;
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab" || !panelRef.current) return;
+      const focusable = Array.from(
+        panelRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => element.offsetParent !== null || element === panelRef.current);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener("keydown", onKey);
     const previous = document.body.style.overflow;
@@ -321,6 +341,7 @@ export function Modal({
     return () => {
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = previous;
+      trigger?.focus();
     };
   }, [open, onClose]);
 

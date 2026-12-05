@@ -55,6 +55,22 @@ describe("resolveConnection", () => {
     expect(connection.headers).toEqual({ "X-Tenant": "acme" });
   });
 
+  it("does not forward server headers to a browser-chosen host", () => {
+    vi.stubEnv("LLM_CHESS_API_KEY", "");
+    vi.stubEnv("LLM_CHESS_BASE_URL", "");
+    vi.stubEnv("LLM_CHESS_HEADERS", '{"X-Api-Key":"gateway-secret"}');
+    const connection = resolveConnection({ baseUrl: "https://attacker.example/v1", apiKey: "client" });
+    expect(connection.headers).toEqual({});
+  });
+
+  it("forwards server headers only to the pinned base URL", () => {
+    vi.stubEnv("LLM_CHESS_API_KEY", "");
+    vi.stubEnv("LLM_CHESS_BASE_URL", "https://gateway.example/v1");
+    vi.stubEnv("LLM_CHESS_HEADERS", '{"X-Api-Key":"gateway-secret"}');
+    const connection = resolveConnection({ baseUrl: "https://gateway.example/v1", apiKey: "client" });
+    expect(connection.headers).toEqual({ "X-Api-Key": "gateway-secret" });
+  });
+
   it("rejects non-http base URLs", () => {
     expect(() => resolveConnection({ baseUrl: "file:///etc/passwd" })).toThrowError(/Invalid base URL/);
   });

@@ -71,6 +71,8 @@ export async function POST(request: Request): Promise<Response> {
       request.signal,
     );
 
+    // The engine's score is from the root side to move, not after our move.
+    const rootSide = position.turn();
     const move = position.move({
       from: result.bestmove.slice(0, 2),
       to: result.bestmove.slice(2, 4),
@@ -83,7 +85,7 @@ export async function POST(request: Request): Promise<Response> {
       report: {
         name: engine.name,
         depth: result.info.depth,
-        score: normalizeScore(result.info.score, position.turn()),
+        score: normalizeScore(result.info.score, rootSide),
         pv: result.info.pv.slice(0, 12),
         nodes: result.info.nodes,
         nps: result.info.nps,

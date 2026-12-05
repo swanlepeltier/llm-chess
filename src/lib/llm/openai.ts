@@ -230,7 +230,13 @@ export function degradePayload(
     }
   }
 
-  // Unknown rejection: drop optional features in decreasing order of impact.
+  // Only strip fields when the provider actually complains about a parameter.
+  // A missing model or a context-length 400 will never be fixed by this loop.
+  if (!/unsupported|not supported|invalid (parameter|field|request)|unrecognized|unknown (parameter|field)|extra (field|input)|does not support/.test(text)) {
+    return null;
+  }
+
+  // Unknown parameter rejection: drop optional features in decreasing order.
   for (const [field, label] of [
     ["response_format", "structured output"],
     ["tools", "tools"],
