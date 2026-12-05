@@ -36,6 +36,9 @@ export class ProviderError extends Error {
     readonly status: number,
     readonly detail?: string,
     readonly param?: string,
+    readonly retryAfterMs?: number,
+    /** True when the failure came from the HTTP status, before any streaming. */
+    readonly retryableHttp = false,
   ) {
     super(message);
     this.name = "ProviderError";
@@ -52,6 +55,8 @@ export interface StreamOptions {
   tools?: ToolDefinition[];
   responseFormat?: Record<string, unknown>;
   signal?: AbortSignal;
+  /** Epoch milliseconds after which the whole turn must stop. */
+  deadline?: number;
   onText?: (delta: string) => void;
   onReasoning?: (delta: string) => void;
 }
@@ -122,9 +127,17 @@ export function buildPayload(opts: StreamOptions): Payload {
 
 function isRetryableStatus(status: number): boolean {
   // 400/405/422 = the endpoint rejected a parameter or a route variant.
-  // 401, 403, 404 and 429 are meaningful errors the user must see (429 is
-  // retried a few times by the caller, see streamCompletion).
+  // 401, 403 and 404 are meaningful errors the user must see.
   return status === 400 || status === 422 || status === 405;
+}
+
+/** Transient failures worth retrying with the same payload. */
+function isTransientStatus(status: number): boolean {
+  return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 interface ErrorDetail {
@@ -226,26 +239,37 @@ const MAX_DEGRADATIONS = 6;
 export async function streamCompletion(opts: StreamOptions): Promise<StreamResult> {
   const payload = buildPayload(opts);
   const degraded: string[] = [];
-  let lastError: ProviderError | null = null;
+  let degradations = 0;
+  let transportRetries = 0;
 
-  for (let attempt = 0; attempt <= MAX_DEGRADATIONS; attempt++) {
+  while (true) {
     try {
       const result = await runOnce(opts, payload);
       result.degraded = [...degraded];
       return result;
     } catch (error) {
-      if (!(error instanceof ProviderError) || !isRetryableStatus(error.status)) throw error;
-      lastError = error;
+      if (!(error instanceof ProviderError)) throw error;
+
+      if (error.retryableHttp && isTransientStatus(error.status) && transportRetries < 2) {
+        transportRetries += 1;
+        const backoff = error.retryAfterMs ?? 700 * 2 ** (transportRetries - 1);
+        await sleep(Math.min(backoff, 10_000));
+        continue;
+      }
+
+      if (!isRetryableStatus(error.status) || degradations >= MAX_DEGRADATIONS) throw error;
       const change = degradePayload(payload, error);
-      if (!change || attempt === MAX_DEGRADATIONS) throw error;
+      if (!change) throw error;
       degraded.push(change);
+      degradations += 1;
     }
   }
-  throw lastError ?? new ProviderError("Provider request failed", 500);
 }
 
 async function runOnce(opts: StreamOptions, payload: Payload): Promise<StreamResult> {
-  const timeout = AbortSignal.timeout(240_000);
+  const remaining = opts.deadline ? opts.deadline - Date.now() : 240_000;
+  if (remaining <= 0) throw new ProviderError("The turn exceeded its time budget.", 408);
+  const timeout = AbortSignal.timeout(remaining);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
 
   const res = await fetch(endpoint(opts.connection.baseUrl, "/chat/completions"), {
@@ -257,7 +281,15 @@ async function runOnce(opts: StreamOptions, payload: Payload): Promise<StreamRes
 
   if (!res.ok) {
     const detail = await readError(res);
-    throw new ProviderError(detail.message, res.status, undefined, detail.param);
+    const retryAfter = Number(res.headers.get("retry-after"));
+    throw new ProviderError(
+      detail.message,
+      res.status,
+      undefined,
+      detail.param,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : undefined,
+      true,
+    );
   }
 
   // Some servers ignore `stream: true` and answer with plain JSON.
@@ -285,13 +317,14 @@ async function runOnce(opts: StreamOptions, payload: Payload): Promise<StreamRes
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
 
-    // SSE frames are separated by a blank line; keep the trailing partial frame.
-    let boundary = buffer.indexOf("\n\n");
-    while (boundary !== -1) {
-      const frame = buffer.slice(0, boundary);
-      buffer = buffer.slice(boundary + 2);
+    // SSE frames are separated by a blank line, LF or CRLF; keep the trailing
+    // partial frame.
+    let boundary = nextBoundary(buffer);
+    while (boundary) {
+      const frame = buffer.slice(0, boundary.index);
+      buffer = buffer.slice(boundary.index + boundary.length);
       handleFrame(frame, result, toolAccumulator, opts);
-      boundary = buffer.indexOf("\n\n");
+      boundary = nextBoundary(buffer);
     }
   }
   if (buffer.trim()) handleFrame(buffer, result, toolAccumulator, opts);
@@ -302,6 +335,14 @@ async function runOnce(opts: StreamOptions, payload: Payload): Promise<StreamRes
     .filter((call) => call.function.name);
 
   return result;
+}
+
+function nextBoundary(buffer: string): { index: number; length: number } | null {
+  const lf = buffer.indexOf("\n\n");
+  const crlf = buffer.indexOf("\r\n\r\n");
+  if (crlf !== -1 && (lf === -1 || crlf < lf)) return { index: crlf, length: 4 };
+  if (lf !== -1) return { index: lf, length: 2 };
+  return null;
 }
 
 interface CompletionChunk {
@@ -414,7 +455,15 @@ export async function listModels(connection: ConnectionConfig): Promise<string[]
   });
   if (!res.ok) {
     const detail = await readError(res);
-    throw new ProviderError(detail.message, res.status, undefined, detail.param);
+    const retryAfter = Number(res.headers.get("retry-after"));
+    throw new ProviderError(
+      detail.message,
+      res.status,
+      undefined,
+      detail.param,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : undefined,
+      true,
+    );
   }
   const json = (await res.json()) as { data?: { id?: string }[] };
   return (json.data ?? [])
