@@ -107,28 +107,6 @@ export function statusOf(fen: string, history: string[] = []): GameStatus {
   return { over: false, result: "*", reason: "playing", inCheck };
 }
 
-/** Rebuild the move list from a PGN, used when rehydrating a saved game. */
-export function movesFromPgn(pgn: string): MoveRecord[] {
-  const game = new Chess();
-  try {
-    game.loadPgn(pgn);
-  } catch {
-    return [];
-  }
-  const moves: MoveRecord[] = [];
-  for (const m of game.history({ verbose: true })) {
-    moves.push({
-      san: m.san,
-      uci: m.from + m.to + (m.promotion ?? ""),
-      side: m.color,
-      fenBefore: m.before,
-      fenAfter: m.after,
-      moveNumber: Number.parseInt(m.before.split(" ")[5] ?? "1", 10) || 1,
-    });
-  }
-  return moves;
-}
-
 /** Build a PGN from the move list, adding a readable header block. */
 export function toPgn(
   moves: MoveRecord[],

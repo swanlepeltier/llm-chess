@@ -224,7 +224,6 @@ export interface EngineMoveResponse {
 export type AgentEvent =
   | { type: "phase"; phase: "thinking" | "tools" | "validating" }
   | { type: "reasoning"; delta: string }
-  | { type: "text"; delta: string }
   | { type: "tool"; trace: ToolTrace; args: Record<string, unknown> }
   | { type: "usage"; usage: Usage }
   | { type: "decision"; san: string; uci: string; comment: string; fallback?: boolean }
