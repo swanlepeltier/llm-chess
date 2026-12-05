@@ -165,7 +165,16 @@ async function readError(res: Response): Promise<ErrorDetail> {
  * Remove (or swap) the single field the endpoint rejected. Returns a label for
  * the change, or `null` when nothing can be degraded any further.
  */
-export function degradePayload(payload: Payload, error: ProviderError): string | null {
+export interface DegradeState {
+  /** True once the token field has been swapped, to avoid ping-ponging. */
+  tokenFieldSwapped: boolean;
+}
+
+export function degradePayload(
+  payload: Payload,
+  error: ProviderError,
+  state: DegradeState = { tokenFieldSwapped: false },
+): string | null {
   const text = `${error.param ?? ""} ${error.message}`.toLowerCase();
 
   if (/response_format|json_schema|structured/.test(text) && "response_format" in payload) {
@@ -195,14 +204,25 @@ export function degradePayload(payload: Payload, error: ProviderError): string |
     return "temperature";
   }
   if (/max_completion_tokens/.test(text) && "max_completion_tokens" in payload) {
+    if (!state.tokenFieldSwapped) {
+      payload.max_tokens = payload.max_completion_tokens;
+      delete payload.max_completion_tokens;
+      state.tokenFieldSwapped = true;
+      return "max_tokens";
+    }
     delete payload.max_completion_tokens;
     return "max completion tokens";
   }
   if (/max_tokens/.test(text)) {
     if ("max_tokens" in payload) {
-      payload.max_completion_tokens = payload.max_tokens;
+      if (!state.tokenFieldSwapped) {
+        payload.max_completion_tokens = payload.max_tokens;
+        delete payload.max_tokens;
+        state.tokenFieldSwapped = true;
+        return "max_completion_tokens";
+      }
       delete payload.max_tokens;
-      return "max_completion_tokens";
+      return "max tokens";
     }
     if ("max_completion_tokens" in payload) {
       delete payload.max_completion_tokens;
@@ -240,6 +260,7 @@ export async function streamCompletion(opts: StreamOptions): Promise<StreamResul
   const degraded: string[] = [];
   let degradations = 0;
   let transportRetries = 0;
+  const degradeState: DegradeState = { tokenFieldSwapped: false };
 
   while (true) {
     try {
@@ -257,7 +278,7 @@ export async function streamCompletion(opts: StreamOptions): Promise<StreamResul
       }
 
       if (!isRetryableStatus(error.status) || degradations >= MAX_DEGRADATIONS) throw error;
-      const change = degradePayload(payload, error);
+      const change = degradePayload(payload, error, degradeState);
       if (!change) throw error;
       degraded.push(change);
       degradations += 1;
