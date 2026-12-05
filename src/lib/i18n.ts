@@ -53,6 +53,7 @@ const en = {
   "players.useCustom": "Use “{value}”",
   "players.custom": "Custom id",
   "players.engine": "Engine",
+  "players.configure": "Configure",
 
   "engine.title": "Chess engines",
   "engine.subtitle": "Classic UCI engines, run by the server next to the models.",
@@ -233,6 +234,7 @@ const fr: Record<TranslationKey, string> = {
   "players.useCustom": "Utiliser « {value} »",
   "players.custom": "Id libre",
   "players.engine": "Moteur",
+  "players.configure": "Configurer",
 
   "engine.title": "Moteurs d'échecs",
   "engine.subtitle": "Des moteurs UCI classiques, exécutés par le serveur à côté des modèles.",

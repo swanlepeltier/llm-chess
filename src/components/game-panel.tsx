@@ -158,7 +158,14 @@ export function GameControls({ game }: { game: GameApi }) {
         <PlusIcon className="h-4 w-4" />
         {t("nav.newGame")}
       </Button>
-      <Button variant="secondary" size="icon" onClick={game.takeBack} title={t("nav.takeBack")} aria-label={t("nav.takeBack")}>
+      <Button
+        variant="secondary"
+        size="icon"
+        onClick={game.takeBack}
+        disabled={game.state.moves.length === 0 || game.state.thinking}
+        title={t("nav.takeBack")}
+        aria-label={t("nav.takeBack")}
+      >
         <UndoIcon className="h-4 w-4" />
       </Button>
       <Button variant="secondary" size="icon" onClick={game.flip} title={t("nav.flip")} aria-label={t("nav.flip")}>

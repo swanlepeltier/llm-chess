@@ -7,7 +7,8 @@ import { EngineDialog } from "@/components/engine-dialog";
 import { GameControls, MoveList, PlayerBar, StatusBanner } from "@/components/game-panel";
 import { PlayerCard, Presets } from "@/components/player-panel";
 import { SettingsDialog } from "@/components/settings-dialog";
-import { Badge, Button, Card } from "@/components/ui";
+import { Modal } from "@/components/ui";
+import { Button, Card } from "@/components/ui";
 import { AlertIcon, BookIcon, CpuIcon, MoonIcon, SettingsIcon, SunIcon } from "@/components/icons";
 import { useApp } from "@/components/providers";
 import { useGame } from "@/hooks/use-game";
@@ -19,6 +20,23 @@ export default function Home() {
   const game = useGame(locale);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [enginesOpen, setEnginesOpen] = useState(false);
+  const [playersOpen, setPlayersOpen] = useState(false);
+
+  const openSettings = () => {
+    setEnginesOpen(false);
+    setPlayersOpen(false);
+    setSettingsOpen(true);
+  };
+  const openEngines = () => {
+    setSettingsOpen(false);
+    setPlayersOpen(false);
+    setEnginesOpen(true);
+  };
+  const openPlayers = () => {
+    setSettingsOpen(false);
+    setEnginesOpen(false);
+    setPlayersOpen(true);
+  };
 
   const { state } = game;
   const orientation: Side = state.flipped ? "b" : "w";
@@ -73,7 +91,7 @@ export default function Home() {
             {game.server?.knowledge.available ? (
               <button
                 type="button"
-                onClick={() => setSettingsOpen(true)}
+                onClick={openSettings}
                 title={`${game.server.knowledge.topics} ${t("kb.ready")}`}
                 className="hidden items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] text-muted transition-colors hover:text-ink sm:inline-flex"
               >
@@ -81,13 +99,10 @@ export default function Home() {
                 <span className="font-mono">{game.server.knowledge.topics}</span>
               </button>
             ) : null}
-            <Badge tone="neutral" className="hidden font-mono sm:inline-flex">
-              GPL-3.0
-            </Badge>
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => setEnginesOpen(true)}
+              onClick={openEngines}
               aria-label={t("engine.open")}
               title={t("engine.open")}
             >
@@ -102,7 +117,7 @@ export default function Home() {
             >
               {theme === "dark" ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setSettingsOpen(true)}>
+            <Button variant="secondary" size="sm" onClick={openSettings}>
               <SettingsIcon className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{t("nav.settings")}</span>
             </Button>
@@ -110,18 +125,18 @@ export default function Home() {
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-[1560px] gap-4 px-4 py-5 lg:grid-cols-[320px_minmax(0,1fr)_390px] lg:gap-5 xl:grid-cols-[340px_minmax(0,1fr)_420px] lg:px-6">
+      <main className="mx-auto grid max-w-[1560px] gap-4 px-3 py-4 sm:px-4 sm:py-5 lg:grid-cols-[320px_minmax(0,1fr)_390px] lg:gap-5 xl:grid-cols-[340px_minmax(0,1fr)_420px] lg:px-6">
         <p className="sr-only" role="status" aria-live="polite">
           {announcement}
         </p>
         {/* ---------------------------------------------------------- config */}
-        <aside className="order-3 space-y-4 lg:order-1 lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
+        <aside className="order-3 hidden space-y-4 lg:order-1 lg:block lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
           <Presets game={game} />
           {needsConnection ? (
             <Card className="border-accent/25 bg-accent-soft p-4">
               <p className="text-[12px] font-semibold text-ink">{t("connection.required")}</p>
               <p className="mt-1 text-[11px] leading-relaxed text-ink-soft">{t("connection.requiredHint")}</p>
-              <Button size="sm" variant="primary" className="mt-3 w-full" onClick={() => setSettingsOpen(true)}>
+              <Button size="sm" variant="primary" className="mt-3 w-full" onClick={openSettings}>
                 {t("connection.open")}
               </Button>
             </Card>
@@ -130,7 +145,7 @@ export default function Home() {
             <Card className="border-warn/25 bg-warn/10 p-4">
               <p className="text-[12px] font-semibold text-ink">{t("connection.tokenRequired")}</p>
               <p className="mt-1 text-[11px] leading-relaxed text-ink-soft">{t("connection.tokenHint")}</p>
-              <Button size="sm" variant="primary" className="mt-3 w-full" onClick={() => setSettingsOpen(true)}>
+              <Button size="sm" variant="primary" className="mt-3 w-full" onClick={openSettings}>
                 {t("connection.open")}
               </Button>
             </Card>
@@ -144,7 +159,35 @@ export default function Home() {
           <PlayerBar side={topSide} game={game} />
           <StatusBanner game={game} />
 
-          <Card className="p-2 sm:p-2.5">
+          {needsConnection || needsAccessToken ? (
+            <Card className="border-accent/25 bg-accent-soft p-3.5 lg:hidden">
+              <p className="text-[12px] font-semibold text-ink">
+                {needsConnection ? t("connection.required") : t("connection.tokenRequired")}
+              </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-ink-soft">
+                {needsConnection ? t("connection.requiredHint") : t("connection.tokenHint")}
+              </p>
+              <Button size="sm" variant="primary" className="mt-2 w-full" onClick={openSettings}>
+                {t("connection.open")}
+              </Button>
+            </Card>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={openPlayers}
+            className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-2.5 text-left lg:hidden"
+          >
+            <span className="min-w-0 truncate text-[12px] text-ink-soft">
+              {game.settings.players.w.label || t("players.white")} {t("game.vs")}{" "}
+              {game.settings.players.b.label || t("players.black")}
+            </span>
+            <span className="shrink-0 text-[11px] font-semibold text-accent">
+              {t("players.configure")}
+            </span>
+          </button>
+
+          <Card className="p-1.5 sm:p-2.5">
             <Board
               fen={state.fen}
               orientation={orientation}
@@ -200,6 +243,19 @@ export default function Home() {
 
       <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} game={game} />
       <EngineDialog open={enginesOpen} onClose={() => setEnginesOpen(false)} game={game} />
+      <Modal
+        open={playersOpen}
+        onClose={() => setPlayersOpen(false)}
+        title={t("players.title")}
+        subtitle={t("app.subtitle")}
+        width="max-w-xl"
+      >
+        <div className="space-y-3">
+          <Presets game={game} />
+          <PlayerCard side="w" game={game} onManageEngines={openEngines} />
+          <PlayerCard side="b" game={game} onManageEngines={openEngines} />
+        </div>
+      </Modal>
     </div>
   );
 }
