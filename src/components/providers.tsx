@@ -41,6 +41,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
     else if (!navigator.language.toLowerCase().startsWith("fr")) setLocaleState("en");
   }, []);
 
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
   const toggleTheme = useCallback(() => {
     setTheme((current) => {
       const next: Theme = current === "dark" ? "light" : "dark";
