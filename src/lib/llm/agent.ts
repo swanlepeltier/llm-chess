@@ -65,8 +65,14 @@ export function parseDecision(
   };
 }
 
-function matchMove(candidate: string, legal: LegalMove[]): LegalMove | null {
-  let value = candidate.trim().replace(/^["'`]|["'`]$/g, "").replace(/^move:\s*/i, "").trim();
+export function matchMove(candidate: string, legal: LegalMove[]): LegalMove | null {
+  let value = candidate
+    .trim()
+    .replace(/^[*`"']+|[*`"']+$/g, "")
+    .replace(/^\d+\.(\.\.)?\s*/, "")
+    .replace(/^[*`"']+|[*`"']+$/g, "")
+    .replace(/^move:\s*/i, "")
+    .trim();
   if (!value) return null;
 
   if (value.toLowerCase().startsWith("uci:")) {

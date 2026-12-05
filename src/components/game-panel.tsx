@@ -140,7 +140,11 @@ export function GameControls({ game }: { game: GameApi }) {
     (side) => game.settings.players[side].kind === "human",
   );
   const resignSide = humanSides.length === 1 ? humanSides[0] : game.state.activeSide;
-  const canResign = !game.state.status.over && game.state.moves.length > 0 && humanSides.length > 0;
+  const canResign =
+    !game.state.status.over &&
+    !game.state.thinking &&
+    game.state.moves.length > 0 &&
+    humanSides.length > 0;
 
   const copyPgn = async () => {
     try {

@@ -133,9 +133,15 @@ export function resolveConnection(requested?: Partial<ConnectionConfig>): Resolv
   }
 
   const apiKey = serverKey || (requested?.apiKey ?? "").trim();
+  // Server headers may contain a second credential (tenant key, gateway token).
+  // They are only attached when the request actually goes to the pinned URL.
+  const pinned = Boolean(configuredBaseUrl) && baseUrl === configuredBaseUrl;
   const headers = serverKey
     ? serverHeaders()
-    : { ...serverHeaders(), ...safeClientHeaders(requested?.headers) };
+    : {
+        ...(pinned ? serverHeaders() : {}),
+        ...safeClientHeaders(requested?.headers),
+      };
 
   return { baseUrl: baseUrl.replace(/\/+$/, ""), apiKey, headers };
 }

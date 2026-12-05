@@ -158,7 +158,10 @@ export function Board({
       return;
     }
     const next = nextSquare(focusSquare, event.key, orientation);
-    if (!next) return;
+    if (!next) {
+      if (event.key.startsWith("Arrow")) event.preventDefault();
+      return;
+    }
     event.preventDefault();
     setFocusSquare(next);
   };
@@ -189,7 +192,9 @@ export function Board({
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
         )}
       >
-        {squares.map(({ square, file, rank }) => {
+        {Array.from({ length: 8 }, (_, row) => (
+          <div key={row} role="row" className="contents">
+            {squares.slice(row * 8, row * 8 + 8).map(({ square, file, rank }) => {
           const piece = pieceAt(square);
           const dark = (FILES.indexOf(file as (typeof FILES)[number]) + Number(rank)) % 2 === 1;
           const isLast = lastMove && (lastMove.from === square || lastMove.to === square);
@@ -290,11 +295,18 @@ export function Board({
               ) : null}
             </div>
           );
-        })}
+            })}
+          </div>
+        ))}
       </div>
 
       {promotion ? (
-        <div className="absolute inset-0 z-20 flex items-center justify-center rounded-[1.15rem] bg-black/45 backdrop-blur-[2px]">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Choose a promotion piece"
+          className="absolute inset-0 z-20 flex items-center justify-center rounded-[1.15rem] bg-black/45 backdrop-blur-[2px]"
+        >
           <div className="rise rounded-2xl border border-line bg-surface p-3 shadow-[var(--shadow-pop)]">
             <p className="mb-2 text-center text-[11px] font-medium uppercase tracking-[0.14em] text-muted">
               Promotion
@@ -305,11 +317,13 @@ export function Board({
                   key={piece}
                   type="button"
                   onClick={() => completePromotion(piece)}
+                  autoFocus={piece === PROMOTIONS[0]}
+                  aria-label={PIECE_NAME[piece]}
                   className="h-12 w-12 rounded-xl bg-surface-2 p-1 transition-colors hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                 >
                   <img
                     src={`/pieces/cburnett/${turn === "w" ? "w" : "b"}${piece.toUpperCase()}.svg`}
-                    alt={piece}
+                    alt={PIECE_NAME[piece]}
                     className="h-full w-full object-contain"
                   />
                 </button>

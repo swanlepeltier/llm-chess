@@ -70,6 +70,13 @@ describe("degradePayload", () => {
     expect(payload.reasoning_effort).toBe("medium");
   });
 
+  it("does not degrade a non-parameter error", () => {
+    const payload = buildPayload({ ...options, model: "legacy-model", responseFormat: { type: "json_schema" } });
+    const error = new ProviderError("The model `x` does not exist", 400);
+    expect(degradePayload(payload, error)).toBeNull();
+    expect(payload.response_format).toBeDefined();
+  });
+
   it("returns null when nothing is left to remove", () => {
     expect(degradePayload({ model: "m" }, new ProviderError("nope", 400))).toBeNull();
   });

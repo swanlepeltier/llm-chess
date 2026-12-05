@@ -736,6 +736,7 @@ export function useGame(locale: Locale) {
 
   /** Auto-play: whenever a non-human is to move, play. Guarded against double effect runs. */
   useEffect(() => {
+    if (!hydrated) return;
     const current = stateRef.current;
     if (current.status.over || current.paused) return;
     const player = settingsRef.current.players[current.activeSide];
@@ -743,7 +744,7 @@ export function useGame(locale: Locale) {
     if (inFlight.current === current.fen) return;
     if (player.kind === "engine") void playEngineTurn(current.fen, current.activeSide);
     else void playTurn(current.fen, current.activeSide);
-  }, [state.fen, state.status.over, state.activeSide, state.paused, settings.players, playTurn, playEngineTurn]);
+  }, [hydrated, state.fen, state.status.over, state.activeSide, state.paused, settings.players, playTurn, playEngineTurn]);
 
   /* ---------------------------------------------------------- human moves */
 
@@ -791,12 +792,16 @@ export function useGame(locale: Locale) {
   }, []);
 
   const takeBack = useCallback(() => {
-    abortRef.current?.abort();
     const current = stateRef.current;
-    if (current.thinking || current.moves.length === 0) return;
+    if (current.moves.length === 0) return;
+    // Abort a turn in flight and still rewind: the aborted response is dropped
+    // by the gameId guard, so the board cannot be left waiting forever.
+    abortRef.current?.abort();
     const automated = Object.values(settingsRef.current.players).some((p) => p.kind !== "human");
     const plies = automated && current.moves.length >= 2 ? 2 : 1;
     const rewound = rewindGame(current.moves, current.entries, plies);
+    const nextSide = sideToMove(rewound.fen);
+    const nextPlayer = settingsRef.current.players[nextSide];
     gameId.current += 1;
     inFlight.current = null;
     setState((prev) => ({
@@ -804,10 +809,11 @@ export function useGame(locale: Locale) {
       fen: rewound.fen,
       moves: rewound.moves,
       status: statusOf(rewound.fen, rewound.moves.map((move) => move.san)),
-      activeSide: sideToMove(rewound.fen),
+      activeSide: nextSide,
       thinking: false,
-      // A take-back against an AI must not be replayed instantly.
-      paused: automated,
+      // Only pause when an automated player is actually to move; otherwise the
+      // Resume button would do nothing.
+      paused: nextPlayer.kind !== "human",
       error: null,
       entries: rewound.entries,
     }));
@@ -824,6 +830,7 @@ export function useGame(locale: Locale) {
 
   /** Re-run the failed turn (the last commentary bubble was an error). */
   const retry = useCallback(() => {
+    if (!hydrated) return;
     const current = stateRef.current;
     if (current.status.over || current.paused) return;
     const player = settingsRef.current.players[current.activeSide];

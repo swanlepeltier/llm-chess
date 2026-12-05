@@ -30,10 +30,20 @@ export function presentedToken(request: Request): string {
   return (request.headers.get("x-llm-chess-token") ?? "").trim();
 }
 
-export function clientKey(request: Request): string {
+/**
+ * Rate-limit bucket key. Forwarded headers are attacker-controlled unless the
+ * deployment explicitly says it sits behind a trusted proxy, so they are
+ * ignored by default (every direct client then shares one bucket).
+ */
+export function clientKey(request: Request, trustProxy = process.env.LLM_CHESS_TRUST_PROXY === "1"): string {
+  if (!trustProxy) return "direct";
   const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
-  return (request.headers.get("x-real-ip") ?? "unknown").trim() || "unknown";
+  if (forwarded) {
+    const hops = forwarded.split(",").map((hop) => hop.trim()).filter(Boolean);
+    // The right-most entry is the one appended by the trusted proxy.
+    return hops.at(-1) || "direct";
+  }
+  return (request.headers.get("x-real-ip") ?? "direct").trim() || "direct";
 }
 
 interface Bucket {
@@ -41,15 +51,30 @@ interface Bucket {
   resetAt: number;
 }
 
+const MAX_BUCKETS = 10_000;
+
 export class RateLimiter {
   private buckets = new Map<string, Bucket>();
+  private lastPrune = 0;
 
   check(key: string, limit: number, now = Date.now(), windowMs = 60_000): { ok: boolean; retryAfter: number } {
     if (limit <= 0) return { ok: true, retryAfter: 0 };
+
+    if (now - this.lastPrune > windowMs) {
+      this.prune(now);
+      this.lastPrune = now;
+    }
+
     const bucket = this.buckets.get(key);
     if (!bucket || bucket.resetAt <= now) {
+      if (this.buckets.size >= MAX_BUCKETS) {
+        this.prune(now);
+        if (this.buckets.size >= MAX_BUCKETS) {
+          const oldest = this.buckets.keys().next().value;
+          if (oldest !== undefined) this.buckets.delete(oldest);
+        }
+      }
       this.buckets.set(key, { count: 1, resetAt: now + windowMs });
-      if (this.buckets.size > 5000) this.prune(now);
       return { ok: true, retryAfter: 0 };
     }
     if (bucket.count >= limit) {
@@ -70,16 +95,10 @@ export const limiter = new RateLimiter();
 
 /** Returns a ready-to-send error response, or `null` when the request may proceed. */
 export function guardRequest(request: Request, now = Date.now()): Response | null {
-  const expected = accessToken();
-  if (expected && !tokenMatches(presentedToken(request), expected)) {
-    return Response.json(
-      { error: "Unauthorized: a valid access token is required." },
-      { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="llm-chess"' } },
-    );
-  }
-
   const limit = rateLimitPerMinute();
   if (limit > 0) {
+    // Count every request, including failed authentication: otherwise an
+    // attacker can brute-force the access token at full speed.
     const result = limiter.check(clientKey(request), limit, now);
     if (!result.ok) {
       return Response.json(
@@ -87,6 +106,14 @@ export function guardRequest(request: Request, now = Date.now()): Response | nul
         { status: 429, headers: { "Retry-After": String(result.retryAfter) } },
       );
     }
+  }
+
+  const expected = accessToken();
+  if (expected && !tokenMatches(presentedToken(request), expected)) {
+    return Response.json(
+      { error: "Unauthorized: a valid access token is required." },
+      { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="llm-chess"' } },
+    );
   }
 
   return null;

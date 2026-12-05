@@ -98,8 +98,9 @@ export function phaseOf(fen: string, ply: number): string {
   const material = materialOf(fen);
   const heavy = material.white + material.black;
   const queens = (fen.split(" ")[0].match(/[qQ]/g) ?? []).length;
-  if (heavy <= 24 || queens === 0) return "endgame";
-  if (ply < 16) return "opening";
+  if (ply < 16 && heavy > 24 && queens > 0) return "opening";
+  // A queen trade on move 4 is a middlegame, not an endgame.
+  if (heavy <= 24 || (queens === 0 && ply >= 24)) return "endgame";
   return "middlegame";
 }
 

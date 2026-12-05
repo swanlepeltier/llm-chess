@@ -38,6 +38,24 @@ describe("guardRequest", () => {
   });
 });
 
+describe("rate-limit identity", () => {
+  it("ignores spoofed X-Forwarded-For without a trusted proxy", () => {
+    vi.stubEnv("LLM_CHESS_RATE_LIMIT", "1");
+    vi.stubEnv("LLM_CHESS_TRUST_PROXY", "0");
+    expect(guardRequest(request({ "x-forwarded-for": "198.51.100.1" }), 100_000)).toBeNull();
+    expect(guardRequest(request({ "x-forwarded-for": "198.51.100.2" }), 100_001)?.status).toBe(429);
+  });
+
+  it("throttles failed authentication attempts", () => {
+    vi.stubEnv("LLM_CHESS_ACCESS_TOKEN", "s3cret");
+    vi.stubEnv("LLM_CHESS_RATE_LIMIT", "1");
+    vi.stubEnv("LLM_CHESS_TRUST_PROXY", "1");
+    const ip = { authorization: "Bearer wrong", "x-forwarded-for": "203.0.113.77" };
+    expect(guardRequest(request(ip), 120_000)?.status).toBe(401);
+    expect(guardRequest(request(ip), 120_001)?.status).toBe(429);
+  });
+});
+
 describe("RateLimiter", () => {
   it("resets the window", () => {
     const limiter = new RateLimiter();

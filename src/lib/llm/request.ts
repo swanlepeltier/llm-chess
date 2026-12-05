@@ -7,7 +7,7 @@
  * and clamped instead of throwing.
  */
 import { Chess } from "chess.js";
-import { legalMoves, moveNumber, sideToMove } from "@/lib/chess";
+import { legalMoves, moveNumber } from "@/lib/chess";
 import type {
   ConnectionConfig,
   EngineConfig,
@@ -33,6 +33,48 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function text(value: unknown, max: number, fallback = ""): string {
   return (typeof value === "string" ? value : fallback).trim().slice(0, max);
+}
+
+/** Narrative fields must not be able to inject new prompt sections. */
+function singleLine(value: unknown, max: number): string {
+  return text(value, max).replace(/[\r\n]+/g, " ");
+}
+
+function samePosition(left: string, right: string): boolean {
+  const key = (fen: string) => fen.split(" ").slice(0, 4).join(" ");
+  return key(left) === key(right);
+}
+
+/**
+ * Rebuild the move list from the client PGN and only keep it when it reaches
+ * the advertised FEN. Free text, comments and a forged history are dropped.
+ */
+export function sanitizePgn(pgn: string, fen: string): string {
+  if (!pgn.trim()) return "";
+  const game = new Chess();
+  const tokens = pgn
+    .replace(/\{[^}]*\}/g, " ")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\d+\.(\.\.)?/g, " ")
+    .split(/\s+/)
+    .map((token) => token.replace(/^[*`"'(]+|[*`"')]+$/g, ""))
+    .filter((token) => token && !/^(1-0|0-1|1\/2-1\/2|\*)$/.test(token));
+
+  for (const token of tokens) {
+    try {
+      game.move(token);
+    } catch {
+      return "";
+    }
+  }
+  if (!samePosition(game.fen(), fen)) return "";
+
+  const parts: string[] = [];
+  game.history().forEach((san, index) => {
+    if (index % 2 === 0) parts.push(`${index / 2 + 1}.`);
+    parts.push(san);
+  });
+  return parts.join(" ");
 }
 
 function flag(value: unknown, fallback: boolean): boolean {
@@ -95,7 +137,8 @@ export function normalizeMoveRequest(input: unknown): NormalizedRequest {
     return { ok: false, error: "Illegal FEN." };
   }
 
-  const side: Side = sideToMove(fen);
+  const canonical = position.fen();
+  const side: Side = position.turn();
   if (body.side !== undefined && body.side !== side) {
     return { ok: false, error: "The side to move does not match the requested colour." };
   }
@@ -109,7 +152,7 @@ export function normalizeMoveRequest(input: unknown): NormalizedRequest {
   const model = text(llmRaw?.model, 200) || text(process.env.LLM_CHESS_MODEL, 200);
   if (!model) return { ok: false, error: "No model selected." };
 
-  const moves: LegalMove[] = legalMoves(fen);
+  const moves: LegalMove[] = legalMoves(canonical);
   if (moves.length === 0) return { ok: false, error: "No legal move in this position." };
 
   const commentsRaw = Array.isArray(body.recentComments) ? body.recentComments : [];
@@ -119,8 +162,8 @@ export function normalizeMoveRequest(input: unknown): NormalizedRequest {
     .filter((entry): entry is Record<string, unknown> => entry !== null)
     .map((entry) => ({
       side: (entry.side === "b" ? "b" : "w") as Side,
-      san: text(entry.san, 16),
-      text: text(entry.text, 500),
+      san: singleLine(entry.san, 16),
+      text: singleLine(entry.text, 500),
     }))
     .filter((entry) => entry.text.length > 0);
 
@@ -134,15 +177,15 @@ export function normalizeMoveRequest(input: unknown): NormalizedRequest {
   return {
     ok: true,
     request: {
-      fen,
-      pgn: text(body.pgn, 8000),
+      fen: canonical,
+      pgn: sanitizePgn(text(body.pgn, 8000), canonical),
       side,
-      moveNumber: moveNumber(fen),
+      moveNumber: moveNumber(canonical),
       legalMoves: moves,
       player: config,
       connection: connection(record(body.connection)),
       recentComments,
-      hint: text(body.hint, 500) || undefined,
+      hint: singleLine(body.hint, 500) || undefined,
     },
   };
 }
