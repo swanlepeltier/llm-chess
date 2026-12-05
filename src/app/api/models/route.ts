@@ -2,10 +2,11 @@
  * POST /api/models — list the models of an OpenAI-compatible endpoint.
  *
  * POST (not GET) so the API key never lands in a URL, access log or browser
- * history.
+ * history. Credentials and egress rules are resolved by the same helper as
+ * `/api/play`: a server-side key is only sent to the pinned base URL.
  */
+import { ConnectionError, resolveConnection } from "@/lib/llm/connection";
 import { listModels, ProviderError } from "@/lib/llm/openai";
-import { isHttpUrl } from "@/lib/utils";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,14 +19,21 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const baseUrl = (process.env.LLM_CHESS_BASE_URL || body.baseUrl || "").trim();
-  const apiKey = process.env.LLM_CHESS_API_KEY || body.apiKey || "";
-  if (!isHttpUrl(baseUrl)) {
-    return Response.json({ error: "Invalid base URL — expected http(s)://…/v1" }, { status: 400 });
+  let connection;
+  try {
+    connection = resolveConnection(body);
+  } catch (error) {
+    if (error instanceof ConnectionError) {
+      return Response.json({ error: error.message }, { status: error.status });
+    }
+    return Response.json(
+      { error: error instanceof Error ? error.message : "Invalid connection." },
+      { status: 400 },
+    );
   }
 
   try {
-    const models = await listModels({ baseUrl, apiKey, headers: body.headers });
+    const models = await listModels(connection);
     return Response.json({ models });
   } catch (error) {
     const status = error instanceof ProviderError ? error.status : 502;
