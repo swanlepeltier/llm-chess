@@ -11,7 +11,7 @@
 import { Chess } from "chess.js";
 import type { AgentEvent, LegalMove, MoveRequest, Usage } from "@/lib/types";
 import { ProviderError, streamCompletion, type ProviderMessage } from "./openai";
-import { buildSystemPrompt, buildUserPrompt, moveSchema } from "./prompt";
+import { buildSystemPrompt, buildUserPrompt, moveSchema, plyOf } from "./prompt";
 import { executeTool, toolsFor } from "./tools";
 
 const MAX_TOOL_ROUNDS = 4;
@@ -92,8 +92,7 @@ function matchMove(candidate: string, legal: LegalMove[]): LegalMove | null {
  * then a developing/central move. Never random, so a broken model still
  * produces a sane game.
  */
-export function heuristicMove(fen: string, legal: LegalMove[]): LegalMove {
-  const game = new Chess(fen);
+export function heuristicMove(fen: string, legal: LegalMove[], ply = 0): LegalMove {
   let best = legal[0];
   let bestScore = -Infinity;
   for (const move of legal) {
@@ -107,12 +106,12 @@ export function heuristicMove(fen: string, legal: LegalMove[]): LegalMove {
       continue;
     }
     if (probe.isCheck() || probe.isCheckmate()) score += 3;
-    // Prefer central pawn moves and knight/bishop development on the first moves.
-    if (!move.captured && game.history().length < 10) {
+    // Prefer central pawn moves and knight/bishop development early on.
+    if (!move.captured && ply < 20) {
       if (move.piece === "p" && (move.to === "e4" || move.to === "d4" || move.to === "e5" || move.to === "d5")) {
         score += 4;
       }
-      if ((move.piece === "n" || move.piece === "b") && game.history().length < 6) score += 2;
+      if ((move.piece === "n" || move.piece === "b") && ply < 10) score += 2;
     }
     if (score > bestScore) {
       bestScore = score;
@@ -231,7 +230,7 @@ ${req.legalMoves.map((m) => m.san).join(", ")}`,
   }
 
   // --- last resort -----------------------------------------------------------
-  const fallback = heuristicMove(req.fen, req.legalMoves);
+  const fallback = heuristicMove(req.fen, req.legalMoves, plyOf(req.moveNumber, req.side));
   emit({ type: "usage", usage });
   emit({
     type: "decision",

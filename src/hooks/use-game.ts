@@ -17,6 +17,7 @@ import {
   moveNumber,
   sideToMove,
   statusOf,
+  movesToSanLine,
   toPgn,
 } from "@/lib/chess";
 import type {
@@ -435,7 +436,7 @@ export function useGame(locale: Locale) {
 
       const request: MoveRequest = {
         fen,
-        pgn: stateRef.current.moves.map((m) => m.san).join(" "),
+        pgn: movesToSanLine(stateRef.current.moves),
         side,
         moveNumber: moveNumber(fen),
         legalMoves: legalMoves(fen),
@@ -626,7 +627,7 @@ export function useGame(locale: Locale) {
 
     const request: EngineMoveRequest = {
       fen,
-      pgn: stateRef.current.moves.map((m) => m.san).join(" "),
+      pgn: movesToSanLine(stateRef.current.moves),
       engine: settingsRef.current.players[side].engine,
     };
 
