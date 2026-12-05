@@ -57,7 +57,6 @@ export interface StreamOptions {
   signal?: AbortSignal;
   /** Epoch milliseconds after which the whole turn must stop. */
   deadline?: number;
-  onText?: (delta: string) => void;
   onReasoning?: (delta: string) => void;
 }
 
@@ -413,10 +412,7 @@ function handleFrame(
     }
 
     const text = choice.delta?.content;
-    if (text) {
-      result.content += text;
-      opts.onText?.(text);
-    }
+    if (text) result.content += text;
 
     for (const delta of choice.delta?.tool_calls ?? []) {
       const index = delta.index ?? 0;

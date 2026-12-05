@@ -91,7 +91,7 @@ export function installedBinary(id: string): string | null {
     return null;
   }
   const root = path.resolve(enginesDir());
-  if (!path.resolve(binary).startsWith(root + path.sep)) return null;
+  if (!path.resolve(/* turbopackIgnore: true */ binary).startsWith(root + path.sep)) return null;
   try {
     const stat = fs.statSync(binary);
     return stat.isFile() ? binary : null;
