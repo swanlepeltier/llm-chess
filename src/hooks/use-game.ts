@@ -536,7 +536,10 @@ export function useGame(locale: Locale) {
         const applied = applyMove(fen, chosen.uci);
         if (!applied) throw new Error(`Illegal move received: ${chosen.uci}`);
 
-        const finalStatus = statusOf(applied.fen);
+        const finalStatus = statusOf(applied.fen, [
+          ...stateRef.current.moves.map((move) => move.san),
+          applied.san,
+        ]);
 
         setState((prev) => ({
           ...prev,
@@ -644,7 +647,10 @@ export function useGame(locale: Locale) {
 
       const applied = applyMove(fen, answer.uci);
       if (!applied) throw new Error(`Illegal move received: ${answer.uci}`);
-      const finalStatus = statusOf(applied.fen);
+      const finalStatus = statusOf(applied.fen, [
+        ...stateRef.current.moves.map((move) => move.san),
+        applied.san,
+      ]);
       const elapsedMs = Math.round(performance.now() - startedAt);
 
       setState((prev) => ({
@@ -715,7 +721,10 @@ export function useGame(locale: Locale) {
     const applied = applyMove(current.fen, uci);
     if (!applied) return;
 
-    const status = statusOf(applied.fen);
+    const status = statusOf(applied.fen, [
+      ...current.moves.map((move) => move.san),
+      applied.san,
+    ]);
     setState((prev) => ({
       ...prev,
       fen: applied.fen,
@@ -760,7 +769,7 @@ export function useGame(locale: Locale) {
       ...prev,
       fen,
       moves,
-      status: statusOf(fen),
+      status: statusOf(fen, moves.map((move) => move.san)),
       activeSide: sideToMove(fen),
       thinking: false,
       error: null,
