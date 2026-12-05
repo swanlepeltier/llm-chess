@@ -96,8 +96,6 @@ export interface EngineCatalogEntry {
   sizeMb?: number;
   /** Why the engine cannot run here (unsupported platform, no build…). */
   unavailableReason?: string;
-  /** Absolute path of the executable, once installed. */
-  binaryPath?: string;
   /** True when the binary was dropped into the engines directory by hand. */
   manual?: boolean;
 }

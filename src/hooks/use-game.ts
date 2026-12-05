@@ -45,7 +45,7 @@ export interface ServerConfig {
   serverKeyConfigured: boolean;
   defaultBaseUrl: string;
   defaultModel: string;
-  knowledge: { available: boolean; topics: number; dir: string; titles: string[] };
+  knowledge: { available: boolean; topics: number; titles: string[] };
 }
 
 export interface Settings {
