@@ -154,7 +154,13 @@ const initialState: GameState = {
   error: null,
 };
 
-export type Preset = "llmVsLlm" | "humanVsLlm" | "humanVsHuman" | "humanVsEngine";
+export type Preset =
+  | "llmVsLlm"
+  | "humanVsLlm"
+  | "humanVsHuman"
+  | "humanVsEngine"
+  | "llmVsEngine"
+  | "engineVsEngine";
 
 export function useGame(locale: Locale) {
   const [settings, setSettings] = useState<Settings>(() => defaultSettings(locale));
@@ -403,15 +409,20 @@ export function useGame(locale: Locale) {
       return { ...player, kind, label };
     };
 
+    const kinds: Record<Preset, [PlayerKind, PlayerKind]> = {
+      llmVsLlm: ["llm", "llm"],
+      humanVsLlm: ["human", "llm"],
+      humanVsHuman: ["human", "human"],
+      humanVsEngine: ["human", "engine"],
+      llmVsEngine: ["llm", "engine"],
+      engineVsEngine: ["engine", "engine"],
+    };
+    const [whiteKind, blackKind] = kinds[preset];
     setSettings((prev) => ({
       ...prev,
       players: {
-        w: relabel(prev.players.w, preset === "llmVsLlm" ? "llm" : "human", "w"),
-        b: relabel(
-          prev.players.b,
-          preset === "humanVsHuman" ? "human" : preset === "humanVsEngine" ? "engine" : "llm",
-          "b",
-        ),
+        w: relabel(prev.players.w, whiteKind, "w"),
+        b: relabel(prev.players.b, blackKind, "b"),
       },
     }));
   }, []);

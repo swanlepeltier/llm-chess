@@ -7,6 +7,7 @@
  */
 import { Chess } from "chess.js";
 import { requireEngineBinary } from "@/lib/engine/store";
+import { normalizeScore } from "@/lib/engine/score";
 import { searchBestMove } from "@/lib/engine/uci";
 import type { EngineMoveRequest, EngineMoveResponse } from "@/lib/types";
 import { guardRequest } from "@/lib/server/guard";
@@ -82,7 +83,7 @@ export async function POST(request: Request): Promise<Response> {
       report: {
         name: engine.name,
         depth: result.info.depth,
-        score: result.info.score,
+        score: normalizeScore(result.info.score, position.turn()),
         pv: result.info.pv.slice(0, 12),
         nodes: result.info.nodes,
         nps: result.info.nps,

@@ -100,9 +100,31 @@ interface Session {
   closed: boolean;
 }
 
+/**
+ * Environment handed to engine binaries. A manually dropped engine must not be
+ * able to read the server's API keys, so only the variables needed to load a
+ * shared library and find a home directory are forwarded.
+ */
+export function engineEnv(source: Record<string, string | undefined> = process.env): Record<string, string> {
+  const keep = [
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "SYSTEMROOT",
+    "WINDIR",
+    "TEMP",
+    "TMP",
+    "LANG",
+    "LC_ALL",
+    "LD_LIBRARY_PATH",
+  ];
+  return Object.fromEntries(keep.flatMap((key) => (source[key] ? [[key, source[key]]] : [])));
+}
+
 function open(binary: string): Session {
   const child = spawn(binary, [], {
     cwd: path.dirname(binary),
+    env: engineEnv() as NodeJS.ProcessEnv,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   });

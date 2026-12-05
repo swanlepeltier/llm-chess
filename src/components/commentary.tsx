@@ -89,8 +89,11 @@ function EngineLine({ report }: { report: NonNullable<ChatEntry["engine"]> }) {
           </span>
         ) : null}
         {score ? (
-          <span className={positive ? "text-good" : score.value === 0 ? "text-muted" : "text-bad"}>
-            {formatScore(score)}
+          <span
+            title={t("engine.eval")}
+            className={positive ? "text-good" : score.value === 0 ? "text-muted" : "text-bad"}
+          >
+            {t("engine.eval")} {formatScore(score)}
           </span>
         ) : null}
         {report.nps ? <span>{Math.round(report.nps / 1000)}k nps</span> : null}
