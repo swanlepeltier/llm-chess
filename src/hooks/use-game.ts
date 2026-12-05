@@ -43,6 +43,8 @@ import type { BoardMove } from "@/components/board";
 
 export interface ServerConfig {
   serverKeyConfigured: boolean;
+  accessTokenRequired: boolean;
+  rateLimitPerMinute: number;
   defaultBaseUrl: string;
   defaultModel: string;
   knowledge: { available: boolean; topics: number; titles: string[] };
@@ -50,6 +52,8 @@ export interface ServerConfig {
 
 export interface Settings {
   connection: ConnectionConfig;
+  /** Optional token required by `LLM_CHESS_ACCESS_TOKEN` on self-hosted servers. */
+  accessToken: string;
   players: Record<Side, PlayerConfig>;
 }
 
@@ -87,6 +91,7 @@ export function defaultSettings(locale: Locale, model = ""): Settings {
   const language = commentaryLanguageFor(locale);
   return {
     connection: { baseUrl: "https://openrouter.ai/api/v1", apiKey: "" },
+    accessToken: "",
     players: {
       w: {
         kind: "human",
@@ -115,6 +120,7 @@ function normalizeSettings(stored: Settings): Settings {
   });
   return {
     connection: { ...fallback.connection, ...(stored.connection ?? {}) },
+    accessToken: stored.accessToken ?? "",
     players: {
       w: side(stored.players?.w, fallback.players.w),
       b: side(stored.players?.b, fallback.players.b),
@@ -167,6 +173,12 @@ export function useGame(locale: Locale) {
   const abortRef = useRef<AbortController | null>(null);
   const gameId = useRef(0);
 
+  /** Extra header for servers protected by `LLM_CHESS_ACCESS_TOKEN`. */
+  const authHeaders = useCallback((): Record<string, string> => {
+    const token = settingsRef.current.accessToken?.trim();
+    return token ? { "x-llm-chess-token": token } : {};
+  }, []);
+
   /* ------------------------------------------------------------ bootstrap */
 
   useEffect(() => {
@@ -204,11 +216,11 @@ export function useGame(locale: Locale) {
 
   // Warm the model list once the connection is known (ignored when unreachable).
   useEffect(() => {
-    if (!server) return;
+    if (!hydrated || !server) return;
     if (!server.serverKeyConfigured && !settings.connection.apiKey) return;
     void refreshModels();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [server?.serverKeyConfigured]);
+  }, [hydrated, server?.serverKeyConfigured, settings.accessToken]);
 
   /* ------------------------------------------------------------- settings */
 
@@ -233,6 +245,10 @@ export function useGame(locale: Locale) {
     setSettings((prev) => ({ ...prev, connection: { ...prev.connection, ...patch } }));
   }, []);
 
+  const updateAccessToken = useCallback((accessToken: string) => {
+    setSettings((prev) => ({ ...prev, accessToken }));
+  }, []);
+
   const updateEngine = useCallback((side: Side, patch: Partial<EngineConfig>) => {
     setSettings((prev) => ({
       ...prev,
@@ -249,7 +265,7 @@ export function useGame(locale: Locale) {
     try {
       const response = await fetch("/api/models", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify(settingsRef.current.connection),
       });
       const json = (await response.json()) as { models?: string[]; error?: string };
@@ -258,7 +274,7 @@ export function useGame(locale: Locale) {
     } catch (error) {
       setModelsError(error instanceof Error ? error.message : String(error));
     }
-  }, []);
+  }, [authHeaders]);
 
   /* --------------------------------------------------------------- engines */
 
@@ -266,7 +282,7 @@ export function useGame(locale: Locale) {
   const refreshEngines = useCallback(async () => {
     setEnginesError(null);
     try {
-      const response = await fetch("/api/engine", { cache: "no-store" });
+      const response = await fetch("/api/engine", { cache: "no-store", headers: authHeaders() });
       const json = (await response.json()) as EngineCatalog & { error?: string };
       if (!response.ok) throw new Error(json.error ?? `HTTP ${response.status}`);
       setEngines(json);
@@ -275,11 +291,11 @@ export function useGame(locale: Locale) {
       setEnginesError(error instanceof Error ? error.message : String(error));
       return null;
     }
-  }, []);
+  }, [authHeaders]);
 
   useEffect(() => {
-    void refreshEngines();
-  }, [refreshEngines]);
+    if (hydrated) void refreshEngines();
+  }, [hydrated, settings.accessToken, refreshEngines]);
 
   /** Download + install one engine, following the server's SSE progress. */
   const downloadEngine = useCallback(
@@ -294,7 +310,7 @@ export function useGame(locale: Locale) {
       try {
         const response = await fetch("/api/engine/install", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...authHeaders() },
           body: JSON.stringify({ id }),
         });
         if (!response.ok || !response.body) {
@@ -341,13 +357,13 @@ export function useGame(locale: Locale) {
         patch({ phase: "error", message: error instanceof Error ? error.message : String(error) });
       }
     },
-    [refreshEngines],
+    [authHeaders, refreshEngines],
   );
 
   const deleteEngine = useCallback(
     async (id: string) => {
       try {
-        await fetch(`/api/engine?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+        await fetch(`/api/engine?id=${encodeURIComponent(id)}`, { method: "DELETE", headers: authHeaders() });
       } finally {
         setEngineProgress((previous) => {
           const next = { ...previous };
@@ -357,7 +373,7 @@ export function useGame(locale: Locale) {
         await refreshEngines();
       }
     },
-    [refreshEngines],
+    [authHeaders, refreshEngines],
   );
 
   const applyPreset = useCallback((preset: Preset) => {
@@ -433,7 +449,7 @@ export function useGame(locale: Locale) {
       try {
         const response = await fetch("/api/play", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...authHeaders() },
           body: JSON.stringify(request),
           signal: controller.signal,
         });
@@ -574,7 +590,7 @@ export function useGame(locale: Locale) {
         inFlight.current = null;
       }
     },
-    [],
+    [authHeaders],
   );
 
   /* -------------------------------------------------------- engine turns */
@@ -614,7 +630,7 @@ export function useGame(locale: Locale) {
     try {
       const response = await fetch("/api/engine/move", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify(request),
         signal: controller.signal,
       });
@@ -675,7 +691,7 @@ export function useGame(locale: Locale) {
       if (abortRef.current === controller) abortRef.current = null;
       inFlight.current = null;
     }
-  }, []);
+  }, [authHeaders]);
 
   /** Auto-play: whenever a non-human is to move, play. Guarded against double effect runs. */
   useEffect(() => {
@@ -842,6 +858,7 @@ export function useGame(locale: Locale) {
     updateLlm,
     updateEngine,
     updateConnection,
+    updateAccessToken,
   };
 }
 
