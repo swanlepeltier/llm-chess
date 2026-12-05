@@ -7,7 +7,7 @@
  * *not* here — it lives outside the repository and is fetched through tools.
  */
 import { Chess } from "chess.js";
-import { materialOf, moveNumber, sideToMove } from "@/lib/chess";
+import { materialOf, moveNumber } from "@/lib/chess";
 import type { LegalMove, MoveRequest, PlayerConfig } from "@/lib/types";
 
 const CORE_THEORY = `
@@ -169,13 +169,4 @@ export function moveSchema(legal: LegalMove[], language: string): Record<string,
       },
     },
   };
-}
-
-/** Sanity check used by the API route before spending tokens. */
-export function isPlausibleRequest(req: MoveRequest): string | null {
-  if (!req?.fen || typeof req.fen !== "string") return "Missing FEN.";
-  if (sideToMove(req.fen) !== req.side) return "The side to move does not match the requested colour.";
-  if (!Array.isArray(req.legalMoves) || req.legalMoves.length === 0) return "No legal moves supplied.";
-  if (!req.player?.llm?.model) return "No model selected.";
-  return null;
 }

@@ -10,7 +10,7 @@
  */
 import { describeError, runMoveAgent } from "@/lib/llm/agent";
 import { ConnectionError, resolveConnection } from "@/lib/llm/connection";
-import { isPlausibleRequest } from "@/lib/llm/prompt";
+import { normalizeMoveRequest } from "@/lib/llm/request";
 import type { AgentEvent, MoveRequest } from "@/lib/types";
 import { guardRequest } from "@/lib/server/guard";
 
@@ -26,22 +26,19 @@ export async function POST(request: Request): Promise<Response> {
   const denied = guardRequest(request);
   if (denied) return denied;
 
-  let body: MoveRequest;
+  let raw: unknown;
   try {
-    body = (await request.json()) as MoveRequest;
+    raw = await request.json();
   } catch {
     return badRequest("Invalid JSON body.");
   }
 
-  const problem = isPlausibleRequest(body);
-  if (problem) return badRequest(problem);
-
-  const model = body.player.llm.model || process.env.LLM_CHESS_MODEL || "";
-  if (!model) return badRequest("No model selected.");
+  const normalized = normalizeMoveRequest(raw);
+  if (!normalized.ok) return badRequest(normalized.error);
 
   let connection;
   try {
-    connection = resolveConnection(body.connection);
+    connection = resolveConnection(normalized.request.connection);
   } catch (error) {
     if (error instanceof ConnectionError) {
       return Response.json({ error: error.message }, { status: error.status });
@@ -49,11 +46,7 @@ export async function POST(request: Request): Promise<Response> {
     return badRequest(error instanceof Error ? error.message : "Invalid connection.");
   }
 
-  const payload: MoveRequest = {
-    ...body,
-    player: { ...body.player, llm: { ...body.player.llm, model } },
-    connection,
-  };
+  const payload: MoveRequest = { ...normalized.request, connection };
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
