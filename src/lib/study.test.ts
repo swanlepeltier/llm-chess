@@ -56,3 +56,12 @@ it("grades black and white symmetrically", () => {
     g.steps.map((s, i) => grade(line, { ...line, cp: i ? 500 : -500 }, s)),
   ).toEqual([4, 4]);
 });
+it("ignores tag-shaped lines in movetext comments", () => {
+  const pgn = String.raw`[White "Alice \"Ace\" $&"]
+[Black "Bob"]
+
+1. e4 {A comment
+[White "Fake \"name\""]
+} e5 *`;
+  expect(parseGame(pgn).title).toBe('Alice "Ace" $& / Bob');
+});

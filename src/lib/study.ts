@@ -37,8 +37,12 @@ export function parseGame(text: string): Study {
   // chess.js rejects escaped quotes inside tag values. Preserve player names
   // separately and only simplify the headers submitted to its parser.
   const names = new Map<string, string>();
-  const input = text
-    .trim()
+  const pgn = text.trim();
+  // A brace comment in the movetext may itself contain tag-shaped lines.
+  const firstMoveLine = pgn.search(/^[ \t]*[^\s\[]/m);
+  const boundary = firstMoveLine < 0 ? pgn.length : firstMoveLine;
+  const headers = pgn
+    .slice(0, boundary)
     .replace(
       /^\[(\w+)\s+"((?:[^"\\\r\n]|\\["\\])*)"\]\s*$/gm,
       (tag, key, value: string) => {
@@ -47,7 +51,7 @@ export function parseGame(text: string): Study {
         return tag.replace(value, () => value.replace(/\\"/g, "’"));
       },
     );
-  game.loadPgn(input);
+  game.loadPgn(headers + pgn.slice(boundary));
   const history = game.history({ verbose: true });
   const check = studyReplayGuard();
   for (const move of history) check(move.before);
