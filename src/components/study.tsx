@@ -4,7 +4,7 @@ import { Chess } from "chess.js";
 import { Board } from "./board";
 import { useApp } from "./providers";
 import type { GameApi } from "@/hooks/use-game";
-import { applyMove, kingSquare } from "@/lib/chess";
+import { applyMove, kingSquare, statusOf } from "@/lib/chess";
 import {
   type Study,
   type Line,
@@ -75,8 +75,11 @@ export function Academy({
     (e) => e.id === "stockfish" && e.installed,
   );
   const terminal = terminalLine(chess);
-  const over =
-    !!terminal || chess.isThreefoldRepetition() || chess.isDrawByFiftyMoves();
+  const over = !!terminal || record.result !== "*";
+  const claims =
+    guided && !over && ply === steps.length
+      ? statusOf(fen, chess.history(), record.startFen).drawClaims
+      : undefined;
   const labels =
     locale === "fr"
       ? ["Meilleur", "Bon", "Imprécision", "Erreur", "Gaffe"]
@@ -187,16 +190,11 @@ export function Academy({
     const c = replay(next, next.steps.length);
     c.setHeader("White", human === "w" ? "Human" : "Stockfish");
     c.setHeader("Black", human === "b" ? "Human" : "Stockfish");
-    c.setHeader(
-      "Result",
-      c.isCheckmate()
-        ? c.turn() === "w"
-          ? "0-1"
-          : "1-0"
-        : c.isDraw()
-          ? "1/2-1/2"
-          : "*",
-    );
+    const status = statusOf(c.fen(), c.history(), source.startFen);
+    const autoDraw =
+      status.drawClaims?.length &&
+      (c.turn() !== human || game.settings.autoClaimDraw);
+    c.setHeader("Result", autoDraw ? "1/2-1/2" : status.result);
     archive(c.pgn());
     next.result = c.getHeaders().Result;
     setRecord(next);
@@ -205,9 +203,8 @@ export function Academy({
   function reply(source: Study, human = side) {
     start("play", async (signal) => {
       const i = source.steps.length;
-      const c = replay(source, i);
-      if (c.isGameOver()) return;
-      const [best] = results[i] ?? (await analyze(i, signal, false, source));
+      if (source.result !== "*") return;
+      const [best] = await analyze(i, signal, true, source);
       signal.throwIfAborted();
       add(source, best.uci[0], human);
     });
@@ -236,7 +233,7 @@ export function Academy({
           content: `Played: ${current.san}. ${question.trim()}`,
         };
       }
-      const data = await request(ply, signal, false, context);
+      const data = await request(ply, signal, true, context);
       setThreads((old) => ({
         ...old,
         [ply]: [
@@ -354,6 +351,22 @@ export function Academy({
             </button>
           </div>
         )}
+        {claims?.map((claim) => (
+          <button
+            key={claim.reason + (claim.move?.uci ?? "")}
+            disabled={!!busy || !!preview}
+            onClick={() => {
+              const c = replay(record, ply);
+              c.setHeader("White", side === "w" ? "Human" : "Stockfish");
+              c.setHeader("Black", side === "b" ? "Human" : "Stockfish");
+              c.setHeader("Result", "1/2-1/2");
+              archive(c.pgn());
+              setRecord({ ...record, result: "1/2-1/2" });
+            }}
+          >
+            {tr("Réclamer la nulle", "Claim draw")} {claim.move?.san}
+          </button>
+        ))}
         {guided && atEnd && (
           <div className="row">
             {over ? (

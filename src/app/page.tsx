@@ -127,7 +127,7 @@ export default function Home() {
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
   const [storageError, setStorageError] = useState(false);
-  const liveId = useRef("");
+  const liveId = useRef({ generation: -1, id: "" });
   const guideId = useRef("");
   const save = useCallback((rows: Saved[]) => {
     setSaved(rows);
@@ -151,20 +151,21 @@ export default function Home() {
     [save],
   );
   useEffect(() => {
-    if (!state.moves.length) {
-      liveId.current = "";
-      return;
+    if (liveId.current.generation !== state.generation) {
+      liveId.current = { generation: state.generation, id: uid("game") };
+      if (!state.moves.length) return;
     }
-    const id = (liveId.current ||= uid("game"));
+    const { id } = liveId.current;
     const timer = setTimeout(() => {
       try {
-        archive(game.pgn, id);
+        if (state.moves.length) archive(game.pgn, id);
+        else save(library().filter((row) => row.id !== id));
       } catch {
         setStorageError(true);
       }
     }, 0);
     return () => clearTimeout(timer);
-  }, [game.pgn, state.moves, archive]);
+  }, [game.pgn, state.moves, state.generation, archive, save]);
   function navigate(next: Tab) {
     setDrawer(false);
     setError("");

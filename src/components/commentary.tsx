@@ -109,43 +109,49 @@ function EngineLine({ report }: { report: NonNullable<ChatEntry["engine"]> }) {
 }
 
 function Bubble({ entry, game }: { entry: ChatEntry; game: GameApi }) {
-  const { t } = useApp();
+  const { locale, t } = useApp();
   const isError = entry.state === "error";
-  const isFallback = entry.state === "done" && !entry.text && !isError && !entry.stopped;
+  // Older entries have no flag. The legacy agent signaled fallback with a blank comment.
+  const isFallback = entry.state === "done" && ("fallback" in entry ? entry.fallback === true : Boolean(entry.san) && !entry.text);
+  const hasBody = isError || entry.engine || entry.stopped || isFallback || entry.text || entry.state === "streaming";
 
   return (
     <div className="rise">
       <Head entry={entry} game={game} />
 
-      <div
-        className={cn(
-          "rounded-2xl rounded-tl-lg border px-3.5 py-2.5 text-[12.5px] leading-relaxed",
-          isError
-            ? "border-bad/25 bg-bad/5 text-bad"
-            : "border-line bg-surface-2 text-ink",
-        )}
-      >
-        {isError ? (
-          <span className="flex items-start gap-2">
-            <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            {entry.text}
-          </span>
-        ) : entry.engine ? (
-          <EngineLine report={entry.engine} />
-        ) : entry.stopped ? (
-          <span className="text-[11.5px] text-muted">{t("commentary.interrupted")}</span>
-        ) : entry.text ? (
-          entry.text
-        ) : entry.state === "streaming" ? (
-          <span className="flex items-center gap-1.5 py-0.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-accent breathe" />
-            <span className="h-1.5 w-1.5 rounded-full bg-accent breathe [animation-delay:150ms]" />
-            <span className="h-1.5 w-1.5 rounded-full bg-accent breathe [animation-delay:300ms]" />
-          </span>
-        ) : (
-          <span className="text-[11.5px] text-warn">{t("commentary.fallback")}</span>
-        )}
-      </div>
+      {hasBody ? (
+        <div
+          className={cn(
+            "rounded-2xl rounded-tl-lg border px-3.5 py-2.5 text-[12.5px] leading-relaxed",
+            isError
+              ? "border-bad/25 bg-bad/5 text-bad"
+              : "border-line bg-surface-2 text-ink",
+          )}
+        >
+          {isError ? (
+            <span className="flex items-start gap-2">
+              <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              {entry.text}
+            </span>
+          ) : entry.engine ? (
+            <EngineLine report={entry.engine} />
+          ) : entry.stopped ? (
+            <span className="text-[11.5px] text-muted">{t("commentary.interrupted")}</span>
+          ) : isFallback ? (
+            <span className="text-[11.5px] text-warn">
+              {locale === "fr" ? "Le modèle n’a pas donné de coup légal. Un coup de secours a été joué." : "The model did not give a legal move. A fallback move was played."}
+            </span>
+          ) : entry.text ? (
+            entry.text
+          ) : entry.state === "streaming" ? (
+            <span className="flex items-center gap-1.5 py-0.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-accent breathe" />
+              <span className="h-1.5 w-1.5 rounded-full bg-accent breathe [animation-delay:150ms]" />
+              <span className="h-1.5 w-1.5 rounded-full bg-accent breathe [animation-delay:300ms]" />
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
       {entry.tools.length > 0 ? (
         <div className="mt-1.5 flex flex-wrap gap-1">

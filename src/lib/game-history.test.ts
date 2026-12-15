@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { START_FEN } from "./chess";
-import { rewindGame } from "./game-history";
+import { createTurnTracker, rewindGame } from "./game-history";
 import type { ChatEntry, MoveRecord } from "./types";
 
 function move(ply: number): MoveRecord {
@@ -38,5 +38,27 @@ describe("rewindGame", () => {
     expect(result.fen).toBe(START_FEN);
     expect(result.moves).toHaveLength(0);
     expect(result.entries).toHaveLength(0);
+  });
+});
+
+describe("turn ownership", () => {
+  it("invalidates a stopped turn before it can apply a late answer", () => {
+    const turns = createTurnTracker();
+    const first = turns.start()!;
+    turns.cancel();
+    expect(first.signal.aborted).toBe(true);
+    expect(turns.owns(first)).toBe(false);
+  });
+
+  it("does not release the next turn when an old request settles", () => {
+    const turns = createTurnTracker();
+    const first = turns.start()!;
+    turns.cancel();
+    const next = turns.start()!;
+    turns.finish(first);
+    expect(turns.owns(next)).toBe(true);
+    expect(turns.start()).toBeNull();
+    turns.finish(next);
+    expect(turns.start()).not.toBeNull();
   });
 });

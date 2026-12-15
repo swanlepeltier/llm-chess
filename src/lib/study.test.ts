@@ -1,6 +1,44 @@
 import { expect, it } from "vitest";
 import { parseGame, grade, terminalLine } from "./study";
 import { Chess } from "chess.js";
+import { toPgn } from "./chess";
+it.each(['Alice "Ace"', 'Alice "Ace" $&'])(
+  "round trips player label %s",
+  (label) => {
+    const c = new Chess();
+    const m = c.move("e4");
+    const pgn = toPgn(
+      [
+        {
+          side: "w",
+          moveNumber: 1,
+          fenBefore: m.before,
+          fenAfter: m.after,
+          uci: m.lan,
+          san: m.san,
+        },
+      ],
+      label,
+      "Black",
+    );
+    expect(parseGame(pgn).title).toBe(`${label} / Black`);
+  },
+);
+it("rejects PGN moves after a fivefold draw", () => {
+  const c = new Chess();
+  for (let i = 0; i < 4; i++)
+    for (const m of ["Nf3", "Nf6", "Ng1", "Ng8"]) c.move(m);
+  expect(parseGame(c.pgn()).steps).toHaveLength(16);
+  c.move("e4");
+  expect(() => parseGame(c.pgn())).toThrow();
+});
+it("only stops review automatically on the fifth occurrence", () => {
+  const c = new Chess();
+  for (let i = 1; i <= 4; i++) {
+    for (const m of ["Nf3", "Nf6", "Ng1", "Ng8"]) c.move(m);
+    expect(terminalLine(c)?.cp).toBe(i === 4 ? 0 : undefined);
+  }
+});
 it("replays a PGN and signs mate from white perspective", () => {
   const g = parseGame("1. f3 e5 2. g4 Qh4# 0-1");
   expect(g.steps[3].uci).toBe("d8h4");

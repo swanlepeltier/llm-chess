@@ -1,11 +1,11 @@
 /**
- * POST /api/engine/move — one move from a classic UCI engine.
+ * POST /api/engine/move: one move from a classic UCI engine.
  *
  * The engine runs on the server (a browser tab cannot spawn Stockfish), reads
  * the position as FEN, and answers a `bestmove`. We convert it to SAN with
  * chess.js so the UI can reuse the same move pipeline as the models.
  */
-import { Chess } from "chess.js";
+import { enginePosition, gameEngineHistory, playUciMove } from "@/lib/engine/position";
 import { requireEngineBinary } from "@/lib/engine/store";
 import { normalizeScore } from "@/lib/engine/score";
 import { searchBestMove } from "@/lib/engine/uci";
@@ -32,12 +32,13 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const fen = (body.fen ?? "").trim();
-  if (!fen) return Response.json({ error: "Missing FEN." }, { status: 400 });
+  if (!body || typeof body.fen !== "string" || !body.fen.trim()) {
+    return Response.json({ error: "Missing FEN." }, { status: 400 });
+  }
 
-  let position: Chess;
+  let position;
   try {
-    position = new Chess(fen);
+    position = enginePosition(body.fen);
   } catch {
     return Response.json({ error: "Illegal position." }, { status: 400 });
   }
@@ -58,9 +59,10 @@ export async function POST(request: Request): Promise<Response> {
 
   const startedAt = Date.now();
   try {
+    const history = gameEngineHistory(body.pgn, position);
     const result = await searchBestMove(
       engine.binary,
-      fen,
+      history.fen,
       {
         movetime: clamp(config.movetime, 50, 60_000, 1200),
         depth: clamp(config.depth, 0, 60, 0),
@@ -69,15 +71,12 @@ export async function POST(request: Request): Promise<Response> {
         hashMb: clamp(config.hashMb, 1, 8192, 64),
       },
       request.signal,
+      history.moves,
     );
 
     // The engine's score is from the root side to move, not after our move.
     const rootSide = position.turn();
-    const move = position.move({
-      from: result.bestmove.slice(0, 2),
-      to: result.bestmove.slice(2, 4),
-      promotion: result.bestmove.slice(4, 5) || undefined,
-    });
+    const move = playUciMove(position, result.bestmove);
 
     const payload: EngineMoveResponse = {
       uci: move.from + move.to + (move.promotion ?? ""),

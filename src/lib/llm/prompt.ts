@@ -9,6 +9,8 @@
 import { Chess } from "chess.js";
 import { materialOf, moveNumber } from "@/lib/chess";
 import type { LegalMove, MoveRequest, PlayerConfig } from "@/lib/types";
+import { getPersona } from "@/lib/personas";
+import { rankCandidates } from "./candidates";
 
 const CORE_THEORY = `
 ## Tactical checklist (scan in this order, every single move)
@@ -53,6 +55,7 @@ rook pawn draw, and the principle of two weaknesses. In worse positions seek cou
 
 export function buildSystemPrompt(player: PlayerConfig): string {
   const language = player.llm.commentaryLanguage || "English";
+  const persona = getPersona(player.llm.persona);
   return `You are LLM CHESS, a chess-playing agent of grandmaster ambition. You play one colour in a live game
 against a human or another engine. Your move is executed verbatim by the referee, so it must be one of the legal
 moves supplied with the position.
@@ -70,11 +73,17 @@ Reply with a single JSON object and nothing else:
 # DECISION PROTOCOL (mandatory, in order)
 1. READ: parse the FEN. Identify material, king safety, pawn structure, loose pieces and the side to move.
 2. THREATS: what is the opponent threatening right now?
-3. CANDIDATES: 3–6 serious candidates, forcing moves first (checks, captures, threats), then the best improving move.
+3. CANDIDATES: start from the ranked suggestions. Check for immediate mates and defenses first. Compare 3 to 6
+   serious legal moves, including at least one quiet improvement when available. Search beyond the shortlist if needed.
 4. CALCULATE: for each candidate, the opponent's best reply and your answer (2–4 ply; deeper in sharp or forcing lines).
 5. BLUNDER CHECK: after your chosen move, do any enemy checks, captures or threats win material or mate?
 6. COMMIT: choose the move with the best evaluation. Among equal moves prefer the clearest plan and the smallest
    tactical risk. Then verify the SAN string is in LEGAL MOVES.
+
+# PLAYING PERSONALITY
+- Style: ${persona.strategy}
+- Commentary voice: ${persona.voice}
+- Use this style among sound options. Never miss mate or overlook a losing reply to stay in character.
 
 ${CORE_THEORY}
 
@@ -111,7 +120,10 @@ function describeMaterial(fen: string): string {
   return `material: white ${white}, black ${black} (${diff > 0 ? "white" : "black"} +${Math.abs(diff)})`;
 }
 
-export function buildUserPrompt(req: MoveRequest): string {
+export function buildUserPrompt(
+  req: MoveRequest,
+  ranked = rankCandidates(req.fen, req.legalMoves, plyOf(req.moveNumber, req.side), getPersona(req.player.llm.persona)),
+): string {
   const side = req.side;
   const colour = side === "w" ? "White" : "Black";
   const fen = req.fen;
@@ -119,7 +131,10 @@ export function buildUserPrompt(req: MoveRequest): string {
   const inCheck = game.isCheck();
   const ply = plyOf(req.moveNumber || moveNumber(fen), side);
 
-  const legal = req.legalMoves.map((m) => m.san);
+  const legal = ranked.map(({ move }) => move.san);
+  const shortlist = ranked.slice(0, 6).map(({ move, notes }, index) =>
+    `${index + 1}. ${move.san} (${notes.join("; ") || "quiet move"})`,
+  ).join("\n");
   const history = req.pgn.trim() || "(no moves yet)";
   const comments = req.recentComments
     .slice(-4)
@@ -128,11 +143,15 @@ export function buildUserPrompt(req: MoveRequest): string {
 
   return `## POSITION
 FEN: ${fen}
-You play: ${colour} — move ${moveNumber(fen)}${side === "w" ? "." : "..."}${inCheck ? " — YOU ARE IN CHECK" : ""}
+You play: ${colour}, move ${moveNumber(fen)}${side === "w" ? "." : "..."}${inCheck ? " YOU ARE IN CHECK." : ""}
 Game phase: ${phaseOf(fen, ply)} (ply ${ply}) · ${describeMaterial(fen)}
 
 ## LEGAL MOVES (choose exactly one string, copy it verbatim)
 ${legal.join(", ")}
+
+## CANDIDATES (ordered by immediate tactics and playing style, not a search result)
+${shortlist}
+Verify these ideas yourself. You may choose any move from LEGAL MOVES.
 
 ## GAME SO FAR
 ${history}

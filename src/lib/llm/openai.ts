@@ -433,13 +433,13 @@ function handleFrame(
       choice.delta?.reasoning ??
       choice.delta?.reasoning_content ??
       choice.delta?.reasoning_details?.map((d) => d.text ?? "").join("");
-    if (reasoning) {
+    if (typeof reasoning === "string" && reasoning) {
       result.reasoning += reasoning;
       opts.onReasoning?.(reasoning);
     }
 
     const text = choice.delta?.content;
-    if (text) result.content += text;
+    if (typeof text === "string") result.content += text;
 
     for (const delta of choice.delta?.tool_calls ?? []) {
       const index = delta.index ?? 0;
@@ -459,13 +459,14 @@ function handleFrame(
 }
 
 function fromWholeResponse(json: CompletionChunk): StreamResult {
-  const choice = json.choices?.[0];
+  const choice = json?.choices?.[0];
+  const message = choice?.message;
   return {
-    content: choice?.message?.content ?? "",
-    reasoning: choice?.message?.reasoning ?? "",
-    toolCalls: choice?.message?.tool_calls ?? [],
+    content: typeof message?.content === "string" ? message.content : "",
+    reasoning: typeof message?.reasoning === "string" ? message.reasoning : "",
+    toolCalls: Array.isArray(message?.tool_calls) ? message.tool_calls : [],
     finishReason: choice?.finish_reason ?? null,
-    usage: toUsage(json.usage),
+    usage: toUsage(json?.usage),
     degraded: [],
   };
 }

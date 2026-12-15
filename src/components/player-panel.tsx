@@ -19,6 +19,7 @@ import type { ReasoningLevel, Side } from "@/lib/types";
 import { LOCALES, COMMENTARY_LANGUAGES, type Locale, type TranslationKey } from "@/lib/i18n";
 import { useApp } from "@/components/providers";
 import { cn } from "@/lib/utils";
+import { PERSONAS, PERSONA_IDS, personaId } from "@/lib/personas";
 
 const REASONING_LEVELS: ReasoningLevel[] = ["off", "low", "medium", "high"];
 
@@ -102,9 +103,11 @@ function EngineMissing({ id, game }: { id: string; game: GameApi }) {
 }
 
 export function PlayerCard({ side, game, onManageEngines }: { side: Side; game: GameApi; onManageEngines?: () => void }) {
-  const { t } = useApp();
+  const { locale, t } = useApp();
   const player = game.settings.players[side];
   const llm = player.llm;
+  const personality = personaId(llm.persona);
+  const personalityLabel = locale === "fr" ? "Personnalité" : "Personality";
   const engine = player.engine;
   const modelList = game.models.length ? game.models : FALLBACK_MODELS;
   const engineList = game.engines?.engines ?? [];
@@ -182,6 +185,21 @@ export function PlayerCard({ side, game, onManageEngines }: { side: Side; game: 
               placeholder={t("game.noModel")}
               ariaLabel={t("players.model")}
             />
+          </Field>
+
+          <Field label={personalityLabel}>
+            <select
+              aria-label={personalityLabel}
+              aria-describedby={`personality-${side}-description`}
+              value={personality}
+              onChange={(event) => game.updateLlm(side, { persona: personaId(event.target.value) })}
+              className="w-full rounded-xl border border-line bg-surface-2 px-3 py-2 text-[13px] text-ink focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
+            >
+              {PERSONA_IDS.map((id) => <option key={id} value={id}>{PERSONAS[id].copy[locale].name}</option>)}
+            </select>
+            <p id={`personality-${side}-description`} className="mt-1 text-[11px] leading-relaxed text-muted">
+              {PERSONAS[personality].copy[locale].description}
+            </p>
           </Field>
 
           <Field label={t("players.reasoning")}>
