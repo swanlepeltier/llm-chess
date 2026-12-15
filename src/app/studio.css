@@ -1,24 +1,63 @@
 html:root {
-  --bg: #f1f4f3;
+  --bg: #f3f5fa;
   --bg-glow: none;
-  --ink: #142c30;
-  --accent: #11695e;
-  --accent-soft: #d9eee8;
-  --board-light: #f1ebdc;
-  --board-dark: #7ba097;
+  --ink: #15223e;
+  --accent: #244ed8;
+  --accent-soft: #e5ecff;
   --board-last: #edc24785;
   --shadow-card: none;
 }
 html.dark {
-  --bg: #121c20;
-  --surface: #1b282d;
-  --surface-2: #213137;
-  --surface-3: #293f44;
-  --ink: #f0f6f5;
-  --accent: #83dcca;
-  --accent-soft: #23443f;
-  --board-dark: #698d87;
-  --board-light: #dddccd;
+  --bg: #101522;
+  --surface: #192134;
+  --surface-2: #202b42;
+  --surface-3: #2b3855;
+  --ink: #f0f4ff;
+  --accent: #95b3ff;
+  --accent-soft: #213768;
+}
+html:root:not([data-board]),
+html [data-board="royal"],
+html[data-board="royal"] {
+  --board-light: #e8efff;
+  --board-dark: #7291cc;
+}
+html[data-board="sage"],
+html [data-board="sage"] {
+  --board-light: #f1ebdc;
+  --board-dark: #7ba097;
+}
+html[data-board="walnut"],
+html [data-board="walnut"] {
+  --board-light: #f4dfbe;
+  --board-dark: #b78059;
+}
+html[data-board="slate"],
+html [data-board="slate"] {
+  --board-light: #e4e7eb;
+  --board-dark: #8993a5;
+}
+html[data-board="iris"],
+html [data-board="iris"] {
+  --board-light: #f2ecfc;
+  --board-dark: #9986c1;
+}
+.board-swatch {
+  background: repeating-conic-gradient(
+      var(--board-light) 0 25%,
+      var(--board-dark) 25% 50%
+    )
+    0 0/50% 100%;
+  display: block;
+  width: 64px;
+  height: 32px;
+  border-radius: 4px;
+  margin: 0 auto 6px;
+}
+.board-picker button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .studio {
   display: grid;
@@ -41,8 +80,8 @@ html.dark {
   position: sticky;
   top: 0;
   height: 100dvh;
-  background: #122e32;
-  color: #c1d0d0;
+  background: #101d3d;
+  color: #c6d1ec;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -81,8 +120,8 @@ html.dark {
   color: white;
 }
 .studio > nav button[aria-current] {
-  background: #27504f;
-  color: #b3f4df;
+  background: #244ed8;
+  color: white;
 }
 .studio > nav svg {
   width: 19px;
@@ -95,7 +134,7 @@ html.dark {
 .studio > nav a {
   font-size: 12px;
   padding: 12px 16px;
-  color: #9fb4b4;
+  color: #abbada;
 }
 .studio main {
   min-width: 0;
@@ -381,7 +420,7 @@ html.dark {
   .scrim {
     position: fixed;
     inset: 0;
-    background: #05171580;
+    background: #07142c80;
     z-index: 44;
   }
   .burger {

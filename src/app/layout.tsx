@@ -51,6 +51,8 @@ const themeScript = `
     var stored = localStorage.getItem("llmchess.theme");
     var dark = stored ? stored === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
     if (dark) document.documentElement.classList.add("dark");
+    var board = localStorage.getItem("llmchess.board");
+    if (["royal", "sage", "walnut", "slate", "iris"].includes(board)) document.documentElement.dataset.board = board;
   } catch (error) {}
 })();
 `;
