@@ -13,7 +13,7 @@ const en = {
   "app.subtitle": "Any OpenAI-compatible endpoint can sit down and play.",
 
   "nav.newGame": "New game",
-  "nav.settings": "Connection",
+  "nav.settings": "Settings",
   "nav.flip": "Flip board",
   "nav.copyPgn": "Copy PGN",
   "nav.takeBack": "Take back",
@@ -203,7 +203,7 @@ const fr: Record<TranslationKey, string> = {
   "app.subtitle": "N'importe quelle API compatible OpenAI peut s'asseoir et jouer.",
 
   "nav.newGame": "Nouvelle partie",
-  "nav.settings": "Connexion",
+  "nav.settings": "Réglages",
   "nav.flip": "Retourner",
   "nav.copyPgn": "Copier le PGN",
   "nav.takeBack": "Annuler",
