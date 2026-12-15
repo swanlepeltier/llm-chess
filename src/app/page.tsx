@@ -1,20 +1,66 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Board } from "@/components/board";
 import { Commentary } from "@/components/commentary";
 import { EngineDialog } from "@/components/engine-dialog";
-import { GameControls, MoveList, PlayerBar, StatusBanner } from "@/components/game-panel";
+import {
+  GameControls,
+  MoveList,
+  PlayerBar,
+  StatusBanner,
+} from "@/components/game-panel";
 import { PlayerCard, Presets } from "@/components/player-panel";
 import { SettingsDialog } from "@/components/settings-dialog";
 import { Modal } from "@/components/ui";
-import { Button, Card } from "@/components/ui";
-import { AlertIcon, BookIcon, CpuIcon, MoonIcon, SettingsIcon, SunIcon } from "@/components/icons";
+import { Button } from "@/components/ui";
+import {
+  PlayIcon,
+  UndoIcon,
+  AlertIcon,
+  BookIcon,
+  CpuIcon,
+  MoonIcon,
+  SettingsIcon,
+  SunIcon,
+} from "@/components/icons";
 import { useApp } from "@/components/providers";
 import { useGame } from "@/hooks/use-game";
 import type { Side } from "@/lib/types";
 import type { TranslationKey } from "@/lib/i18n";
 
+import { Academy } from "@/components/study";
+import { parseGame, type Study } from "@/lib/study";
+import { START_FEN } from "@/lib/chess";
+import { uid } from "@/lib/utils";
+import "./studio.css";
+type Tab = "game" | "learn" | "history";
+type Saved = {
+  id: string;
+  date: number;
+  pgn: string;
+  title: string;
+  result: string;
+};
+const key = "llmchess.library.v1";
+function library(): Saved[] {
+  try {
+    const rows = JSON.parse(localStorage.getItem(key) || "[]");
+    return Array.isArray(rows)
+      ? rows.filter(
+          (r) =>
+            r &&
+            typeof r.pgn === "string" &&
+            typeof r.title === "string" &&
+            typeof r.id === "string" &&
+            typeof r.result === "string" &&
+            Number.isFinite(r.date),
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
 export default function Home() {
   const { t, locale, theme, toggleTheme } = useApp();
   const game = useGame(locale);
@@ -52,9 +98,12 @@ export default function Home() {
     game.server !== null &&
     !game.server.serverKeyConfigured &&
     !game.settings.connection.apiKey.trim() &&
-    Object.values(game.settings.players).some((player) => player.kind === "llm");
+    Object.values(game.settings.players).some(
+      (player) => player.kind === "llm",
+    );
 
-  const needsAccessToken = game.server?.accessTokenRequired && !game.settings.accessToken.trim();
+  const needsAccessToken =
+    game.server?.accessTokenRequired && !game.settings.accessToken.trim();
 
   const lastMove = state.moves.at(-1);
   const check = state.status.inCheck ? `, ${t("game.check")}` : "";
@@ -68,183 +117,406 @@ export default function Home() {
           ? t("game.check")
           : "";
 
+  const tr = (fr: string, en: string) => (locale === "fr" ? fr : en);
+  const [tab, setTab] = useState<Tab>("game");
+  const [drawer, setDrawer] = useState(false);
+  const [moves, setMoves] = useState(false);
+  const [saved, setSaved] = useState<Saved[]>([]);
+  const [studyId, setStudyId] = useState(0);
+  const [study, setStudy] = useState<Study | null>(null);
+  const [input, setInput] = useState("");
+  const [error, setError] = useState("");
+  const [storageError, setStorageError] = useState(false);
+  const liveId = useRef("");
+  const guideId = useRef("");
+  const save = useCallback((rows: Saved[]) => {
+    setSaved(rows);
+    try {
+      localStorage.setItem(key, JSON.stringify(rows));
+      setStorageError(false);
+    } catch {
+      setStorageError(true);
+    }
+  }, []);
+  const archive = useCallback(
+    (pgn: string, id: string) => {
+      const { title, result } = parseGame(pgn);
+      save(
+        [
+          { pgn, title, result, id, date: Date.now() },
+          ...library().filter((g) => g.id !== id),
+        ].slice(0, 100),
+      );
+    },
+    [save],
+  );
+  useEffect(() => {
+    if (!state.moves.length) {
+      liveId.current = "";
+      return;
+    }
+    const id = (liveId.current ||= uid("game"));
+    const timer = setTimeout(() => {
+      try {
+        archive(game.pgn, id);
+      } catch {
+        setStorageError(true);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [game.pgn, state.moves, archive]);
+  function navigate(next: Tab) {
+    setDrawer(false);
+    setError("");
+    if (
+      next !== "game" &&
+      tab === "game" &&
+      !state.status.over &&
+      game.settings.players[state.activeSide].kind !== "human"
+    )
+      game.stop();
+    if (next === "history") setSaved(library());
+    setTab(next);
+  }
+  function load(text: string) {
+    try {
+      const data = parseGame(text);
+      setStudyId((i) => i + 1);
+      setStudy(data);
+      navigate("learn");
+    } catch {
+      setError(
+        tr(
+          "PGN invalide. Vérifiez la notation et la position initiale.",
+          "Invalid PGN. Check notation and starting position.",
+        ),
+      );
+    }
+  }
+  const nav = [
+    ["game", tr("Jouer", "Play"), PlayIcon],
+    ["learn", tr("Apprendre", "Learn"), BookIcon],
+    ["history", tr("Historique", "History"), UndoIcon],
+  ] as const;
+  const configure = needsConnection || needsAccessToken;
+  const missing = Object.values(game.settings.players).some(
+    (p) => p.kind === "llm" && !p.llm.model.trim(),
+  );
   return (
-    <div className="min-h-screen">
-      <header className="sticky top-0 z-30 border-b border-line bg-bg/75 backdrop-blur-xl">
-        <div className="mx-auto flex h-16 max-w-[1560px] items-center gap-3 px-4 lg:px-6">
-          <div className="flex items-center gap-3">
-            <img
-              src="/logo.svg"
-              alt=""
-              width={40}
-              height={40}
-              className="h-10 w-10 rounded-2xl shadow-[0_10px_24px_-12px_rgba(91,91,214,0.9)]"
-            />
-            <div className="leading-tight">
-              <h1 className="text-[15px] font-semibold tracking-tight text-ink">{t("app.name")}</h1>
-              <p className="hidden text-[11px] text-muted sm:block">{t("app.tagline")}</p>
-            </div>
-          </div>
-
-          <div className="ml-auto flex items-center gap-2">
-            {game.server?.knowledge.available ? (
-              <button
-                type="button"
-                onClick={openSettings}
-                title={`${game.server.knowledge.topics} ${t("kb.ready")}`}
-                className="hidden items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] text-muted transition-colors hover:text-ink sm:inline-flex"
-              >
-                <BookIcon className="h-3.5 w-3.5" />
-                <span className="font-mono">{game.server.knowledge.topics}</span>
-              </button>
-            ) : null}
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={openEngines}
-              aria-label={t("engine.open")}
-              title={t("engine.open")}
-            >
-              <CpuIcon className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={toggleTheme}
-              aria-label="Toggle theme"
-              title="Light / dark"
-            >
-              {theme === "dark" ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
-            </Button>
-            <Button variant="secondary" size="sm" onClick={openSettings}>
-              <SettingsIcon className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{t("nav.settings")}</span>
-            </Button>
-          </div>
+    <div
+      className="studio"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setDrawer(false);
+      }}
+    >
+      {drawer && (
+        <button
+          aria-label={t("nav.close")}
+          className="scrim"
+          onClick={() => setDrawer(false)}
+        />
+      )}
+      <nav className={drawer ? "opened" : ""}>
+        <div className="brand">
+          <i />
+          LLM Chess
         </div>
-      </header>
-
-      <main className="mx-auto grid max-w-[1560px] gap-4 px-3 py-4 sm:px-4 sm:py-5 lg:grid-cols-[320px_minmax(0,1fr)_390px] lg:gap-5 xl:grid-cols-[340px_minmax(0,1fr)_420px] lg:px-6">
-        <p className="sr-only" role="status" aria-live="polite">
+        {nav.map(([id, label, Icon]) => (
+          <button
+            key={id}
+            aria-current={tab === id ? "page" : undefined}
+            onClick={() => navigate(id)}
+          >
+            <Icon />
+            {label}
+          </button>
+        ))}
+        <hr />
+        <button
+          onClick={() => {
+            setDrawer(false);
+            openEngines();
+          }}
+        >
+          <CpuIcon />
+          {tr("Moteurs", "Engines")}
+        </button>
+        <button
+          onClick={() => {
+            setDrawer(false);
+            openSettings();
+          }}
+        >
+          <SettingsIcon />
+          {tr("Réglages", "Settings")}
+        </button>
+        <div className="grow" />
+        <button onClick={toggleTheme}>
+          {theme === "dark" ? <SunIcon /> : <MoonIcon />}
+          {theme === "dark"
+            ? tr("Mode clair", "Light mode")
+            : tr("Mode sombre", "Dark mode")}
+        </button>
+        <a
+          href="https://github.com/swanlepeltier/llm-chess"
+          target="_blank"
+          rel="noreferrer"
+        >
+          GitHub ↗ · GPL-3.0
+        </a>
+      </nav>
+      <main>
+        <header>
+          <button
+            className="burger"
+            aria-label="Menu"
+            onClick={() => setDrawer(true)}
+          >
+            ☰
+          </button>
+          <h1>{nav.find((n) => n[0] === tab)?.[1]}</h1>
+          <div className="grow" />
+          {tab === "game" && (
+            <Button onClick={openPlayers}>
+              <SettingsIcon className="size-4" />
+              {tr("Joueurs et bots", "Players & bots")}
+            </Button>
+          )}
+        </header>
+        <p className="sr-only" role="status">
           {announcement}
         </p>
-        {/* ---------------------------------------------------------- config */}
-        <aside className="order-3 hidden space-y-4 lg:order-1 lg:block lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
-          <Presets game={game} />
-          {needsConnection ? (
-            <Card className="border-accent/25 bg-accent-soft p-4">
-              <p className="text-[12px] font-semibold text-ink">{t("connection.required")}</p>
-              <p className="mt-1 text-[11px] leading-relaxed text-ink-soft">{t("connection.requiredHint")}</p>
-              <Button size="sm" variant="primary" className="mt-3 w-full" onClick={openSettings}>
-                {t("connection.open")}
-              </Button>
-            </Card>
-          ) : null}
-          {needsAccessToken ? (
-            <Card className="border-warn/25 bg-warn/10 p-4">
-              <p className="text-[12px] font-semibold text-ink">{t("connection.tokenRequired")}</p>
-              <p className="mt-1 text-[11px] leading-relaxed text-ink-soft">{t("connection.tokenHint")}</p>
-              <Button size="sm" variant="primary" className="mt-3 w-full" onClick={openSettings}>
-                {t("connection.open")}
-              </Button>
-            </Card>
-          ) : null}
-          <PlayerCard side={bottomSide} game={game} onManageEngines={() => setEnginesOpen(true)} />
-          <PlayerCard side={topSide} game={game} onManageEngines={() => setEnginesOpen(true)} />
-        </aside>
-
-        {/* ----------------------------------------------------------- board */}
-        <section className="order-1 mx-auto flex w-full max-w-[min(620px,calc(100dvh-19rem))] flex-col gap-3 lg:order-2">
-          <PlayerBar side={topSide} game={game} />
-          <StatusBanner game={game} />
-
-          {needsConnection || needsAccessToken ? (
-            <Card className="border-accent/25 bg-accent-soft p-3.5 lg:hidden">
-              <p className="text-[12px] font-semibold text-ink">
-                {needsConnection ? t("connection.required") : t("connection.tokenRequired")}
-              </p>
-              <p className="mt-1 text-[11px] leading-relaxed text-ink-soft">
-                {needsConnection ? t("connection.requiredHint") : t("connection.tokenHint")}
-              </p>
-              <Button size="sm" variant="primary" className="mt-2 w-full" onClick={openSettings}>
-                {t("connection.open")}
-              </Button>
-            </Card>
-          ) : null}
-
-          <button
-            type="button"
-            onClick={openPlayers}
-            className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-2.5 text-left lg:hidden"
-          >
-            <span className="min-w-0 truncate text-[12px] text-ink-soft">
-              {game.settings.players.w.label || t("players.white")} {t("game.vs")}{" "}
-              {game.settings.players.b.label || t("players.black")}
-            </span>
-            <span className="shrink-0 text-[11px] font-semibold text-accent">
-              {t("players.configure")}
-            </span>
-          </button>
-
-          <Card className="p-1.5 sm:p-2.5">
-            <Board
-              fen={state.fen}
-              orientation={orientation}
-              interactive={humanToMove}
-              lastMove={game.lastMove}
-              checkSquare={game.checkSquare}
-              onMove={game.makeMove}
-              ariaLabel={t("board.label")}
-            />
-          </Card>
-
-          <PlayerBar side={bottomSide} game={game} />
-
-          {state.error ? (
-            <div
-              role="alert"
-              className="rise flex items-start justify-between gap-3 rounded-2xl border border-bad/25 bg-bad/5 px-4 py-3"
-            >
-              <span className="flex items-start gap-2 text-[12px] leading-relaxed text-bad">
-                <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                {state.error}
-              </span>
-              <div className="flex shrink-0 gap-1.5">
-                <Button size="sm" variant="secondary" onClick={game.retry}>
-                  {t("commentary.retry")}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={game.dismissError} aria-label={t("nav.close")}>
-                  ✕
-                </Button>
-              </div>
-            </div>
-          ) : null}
-
-          <GameControls game={game} />
-          <MoveList game={game} />
-
-          <p className="px-1 pt-1 text-center text-[10.5px] text-muted">
-            {t("app.name")} · GPL-3.0 ·{" "}
-            <a
-              href="https://github.com/swanlepeltier/llm-chess"
-              className="underline decoration-line-strong underline-offset-2 transition-colors hover:text-ink"
-              target="_blank"
-              rel="noreferrer"
-            >
-              {t("nav.source")}
-            </a>{" "}
-            · powered by chess.js
+        {storageError && (
+          <p role="alert">
+            {tr(
+              "Sauvegarde locale impossible. Copiez le PGN.",
+              "Cannot save locally. Copy the PGN.",
+            )}
           </p>
-        </section>
-
-        {/* ------------------------------------------------------- commentary */}
-        <aside className="order-2 lg:order-3 lg:sticky lg:top-[4.5rem] lg:self-start">
-          <Commentary game={game} />
-        </aside>
-      </main>
-
-      <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} game={game} />
-      <EngineDialog open={enginesOpen} onClose={() => setEnginesOpen(false)} game={game} />
+        )}
+        {error && (
+          <p className="text-bad" role="alert">
+            {error}
+          </p>
+        )}
+        {tab === "game" ? (
+          <div className="desk">
+            <section className="stage">
+              {" "}
+              <PlayerBar side={topSide} game={game} />
+              <StatusBanner game={game} />
+              <Board
+                fen={state.fen}
+                orientation={orientation}
+                interactive={humanToMove}
+                lastMove={game.lastMove}
+                checkSquare={game.checkSquare}
+                onMove={game.makeMove}
+                ariaLabel={t("board.label")}
+              />
+              <PlayerBar side={bottomSide} game={game} />
+              {state.error ? (
+                <div
+                  role="alert"
+                  className="rise flex items-start justify-between gap-3 rounded-2xl border border-bad/25 bg-bad/5 px-4 py-3"
+                >
+                  <span className="flex items-start gap-2 text-[12px] leading-relaxed text-bad">
+                    <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    {state.error}
+                  </span>
+                  <div className="flex shrink-0 gap-1.5">
+                    <Button size="sm" variant="secondary" onClick={game.retry}>
+                      {t("commentary.retry")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={game.dismissError}
+                      aria-label={t("nav.close")}
+                    >
+                      ✕
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+              <GameControls game={game} />
+            </section>
+            <aside className="rail">
+              <div className="tabs">
+                <button aria-pressed={!moves} onClick={() => setMoves(false)}>
+                  {tr("Discussion", "Discussion")}
+                </button>
+                <button aria-pressed={moves} onClick={() => setMoves(true)}>
+                  {tr("Coups", "Moves")} · {state.moves.length}
+                </button>
+              </div>
+              {(configure || missing) && (
+                <div className="connect">
+                  <b>
+                    {needsAccessToken
+                      ? t("connection.tokenRequired")
+                      : needsConnection
+                        ? t("connection.required")
+                        : t("game.noModel")}
+                  </b>
+                  <button onClick={configure ? openSettings : openPlayers}>
+                    {t("connection.open")} ›
+                  </button>
+                </div>
+              )}
+              {moves ? (
+                <MoveList game={game} />
+              ) : (
+                <div className="feed">
+                  <Commentary game={game} />
+                </div>
+              )}
+              {state.moves.length > 0 && (
+                <button className="analyze" onClick={() => load(game.pgn)}>
+                  <BookIcon className="size-4" />
+                  {tr("Analyser cette partie", "Review this game")}
+                </button>
+              )}
+            </aside>
+          </div>
+        ) : tab === "history" ? (
+          <section className="library">
+            <h2>{tr("Parties sur cet appareil", "Games on this device")}</h2>
+            <p>
+              {tr(
+                "Les 100 dernières parties sont conservées dans ce navigateur.",
+                "The last 100 games are kept in this browser.",
+              )}
+            </p>
+            {!saved.length && (
+              <button onClick={() => navigate("game")}>
+                {tr("Jouer ma première partie", "Play my first game")} ›
+              </button>
+            )}
+            {saved.map((g) => (
+              <div className="entry" key={g.id}>
+                <button onClick={() => load(g.pgn)}>
+                  <strong>{g.title}</strong>
+                  <small>
+                    {new Date(g.date).toLocaleString(locale)} · {g.result}
+                  </small>
+                </button>
+                <a
+                  download="game.pgn"
+                  href={
+                    "data:application/x-chess-pgn;charset=utf-8," +
+                    encodeURIComponent(g.pgn)
+                  }
+                >
+                  PGN ↓
+                </a>
+                <button
+                  onClick={() => {
+                    if (confirm(tr("Supprimer cette partie ?", "Delete game?")))
+                      save(library().filter((r) => r.id !== g.id));
+                  }}
+                >
+                  {tr("Supprimer", "Delete")}
+                </button>
+              </div>
+            ))}
+          </section>
+        ) : study ? null : (
+          <section className="library">
+            <div className="lesson">
+              <div>
+                <h2>{tr("Partie guidée", "Guided game")}</h2>
+                <p>
+                  {tr(
+                    "Jouez contre Stockfish. Demandez un indice, explorez une variante ou interrogez le coach.",
+                    "Play against Stockfish. Get hints, explore lines or ask the coach.",
+                  )}
+                </p>
+                <button
+                  className="primary"
+                  onClick={() => {
+                    guideId.current = "";
+                    setError("");
+                    setStudy({
+                      title: tr("Entraînement", "Practice"),
+                      steps: [],
+                      startFen: START_FEN,
+                      result: "*",
+                    });
+                  }}
+                >
+                  {tr("Commencer", "Start playing")}
+                </button>
+              </div>
+              <i />
+            </div>
+            <h2>{tr("Bilan de partie", "Game review")}</h2>
+            <div className="actions">
+              <button onClick={() => navigate("history")}>
+                {tr("Historique", "History")} ›
+              </button>
+              {state.moves.length > 0 && (
+                <button onClick={() => load(game.pgn)}>
+                  {tr("Partie en cours", "Current game")} ›
+                </button>
+              )}
+            </div>
+            <textarea
+              rows={6}
+              maxLength={100000}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={tr(
+                "Collez ici une partie PGN",
+                "Paste a PGN game here",
+              )}
+            />
+            <input
+              type="file"
+              accept=".pgn,.txt"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (file && file.size <= 100000) setInput(await file.text());
+                else if (file) setError("100 KB max");
+              }}
+            />
+            <button
+              className="primary"
+              disabled={!input.trim()}
+              onClick={() => load(input)}
+            >
+              {tr("Ouvrir le bilan", "Open review")}
+            </button>
+          </section>
+        )}
+        {study && (
+          <div hidden={tab !== "learn"}>
+            {" "}
+            <Academy
+              key={studyId}
+              visible={tab === "learn"}
+              game={game}
+              study={study}
+              openEngines={openEngines}
+              openSettings={openSettings}
+              reset={() => setStudy(null)}
+              archive={(pgn) =>
+                archive(pgn, (guideId.current ||= uid("guide")))
+              }
+            />
+          </div>
+        )}
+      </main>{" "}
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        game={game}
+      />
+      <EngineDialog
+        open={enginesOpen}
+        onClose={() => setEnginesOpen(false)}
+        game={game}
+      />
       <Modal
         open={playersOpen}
         onClose={() => setPlayersOpen(false)}
