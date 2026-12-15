@@ -8,6 +8,7 @@
  */
 import { Chess } from "chess.js";
 import { legalMoves, moveNumber } from "@/lib/chess";
+import { personaId } from "@/lib/personas";
 import type {
   ConnectionConfig,
   EngineConfig,
@@ -95,6 +96,7 @@ function llmConfig(raw: Record<string, unknown> | null, model: string): LlmConfi
     : "auto";
   return {
     model,
+    persona: personaId(raw?.persona),
     temperature: number(raw?.temperature, 0, 2, 0.25),
     maxTokens: Math.round(number(raw?.maxTokens, 1, 32_000, 3200)),
     reasoning,

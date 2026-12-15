@@ -8,16 +8,16 @@
  *   3. if it still fails, a deterministic heuristic move is played and the
  *      failure is reported in the UI — the game never stalls.
  */
-import { Chess } from "chess.js";
+import { getPersona } from "@/lib/personas";
 import type { AgentEvent, LegalMove, MoveRequest, Usage } from "@/lib/types";
 import { ProviderError, streamCompletion, type ProviderMessage } from "./openai";
 import { buildSystemPrompt, buildUserPrompt, moveSchema, plyOf } from "./prompt";
 import { executeTool, toolsFor } from "./tools";
+import { rankCandidates } from "./candidates";
 
-const MAX_TOOL_ROUNDS = 4;
+const MAX_TOOL_ROUNDS = 3;
 const MAX_ATTEMPTS = 3;
-const MAX_TOOL_CALLS = Math.max(1, Number(process.env.LLM_CHESS_MAX_TOOL_CALLS ?? 8) || 8);
-const PIECE_VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+const MAX_TOOL_CALLS = Math.min(32, Math.max(1, Math.floor(Number(process.env.LLM_CHESS_MAX_TOOL_CALLS) || 8)));
 
 export type Emit = (event: AgentEvent) => void;
 
@@ -94,40 +94,6 @@ export function matchMove(candidate: string, legal: LegalMove[]): LegalMove | nu
 }
 
 /**
- * Deterministic last-resort move: best capture, then promotion, then check,
- * then a developing/central move. Never random, so a broken model still
- * produces a sane game.
- */
-export function heuristicMove(fen: string, legal: LegalMove[], ply = 0): LegalMove {
-  let best = legal[0];
-  let bestScore = -Infinity;
-  for (const move of legal) {
-    let score = 0;
-    if (move.captured) score += (PIECE_VALUE[move.captured] ?? 0) * 10;
-    if (move.promotion) score += (PIECE_VALUE[move.promotion] ?? 0) * 8;
-    const probe = new Chess(fen);
-    try {
-      probe.move(move.san);
-    } catch {
-      continue;
-    }
-    if (probe.isCheck() || probe.isCheckmate()) score += 3;
-    // Prefer central pawn moves and knight/bishop development early on.
-    if (!move.captured && ply < 20) {
-      if (move.piece === "p" && (move.to === "e4" || move.to === "d4" || move.to === "e5" || move.to === "d5")) {
-        score += 4;
-      }
-      if ((move.piece === "n" || move.piece === "b") && ply < 10) score += 2;
-    }
-    if (score > bestScore) {
-      bestScore = score;
-      best = move;
-    }
-  }
-  return best;
-}
-
-/**
  * Play one full turn for the model behind `req.side`.
  * Streams every observable step through `emit` and resolves when the turn is over.
  */
@@ -136,7 +102,12 @@ export async function runMoveAgent(
   emit: Emit,
   signal: AbortSignal,
 ): Promise<void> {
+  if (signal.aborted) return;
   const llm = req.player.llm;
+  const ranked = rankCandidates(req.fen, req.legalMoves, plyOf(req.moveNumber, req.side), getPersona(llm.persona));
+  const fallback = ranked[0]?.move;
+  if (!fallback) throw new Error("No legal move in this position.");
+  const legal = ranked.map(({ move }) => move);
   const tools = toolsFor(llm);
   const deadline = Date.now() + 240_000;
   const usage: Usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
@@ -144,101 +115,97 @@ export async function runMoveAgent(
 
   const messages: ProviderMessage[] = [
     { role: "system", content: buildSystemPrompt(req.player) },
-    { role: "user", content: buildUserPrompt(req) },
+    { role: "user", content: buildUserPrompt(req, ranked) },
   ];
+
+  const toolNames = new Set(tools.map((tool) => tool.function.name));
+  const schema = llm.structuredOutput === "off" ? undefined
+    : moveSchema(legal, llm.commentaryLanguage || "English");
+  const complete = (withTools: boolean) => streamCompletion({
+    connection: req.connection,
+    model: llm.model,
+    messages,
+    temperature: llm.temperature,
+    maxTokens: llm.maxTokens,
+    reasoning: llm.reasoning,
+    deadline,
+    tools: withTools ? tools : undefined,
+    responseFormat: withTools ? undefined : schema,
+    signal,
+    onReasoning: (delta) => emit({ type: "reasoning", delta }),
+  });
+  const legalSan = legal.map((move) => move.san).join(", ");
+  const finishPrompt = (reason: string): ProviderMessage => ({
+    role: "user",
+    content: `${reason} Do not call tools. Return only {"move":"...","comment":"..."}, copying one SAN exactly from LEGAL MOVES:
+${legalSan}`,
+  });
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     if (signal.aborted) return;
-    // Phase 1 (attempt 0): tools, no response_format — strict JSON-schema mode
-    // suppresses tool calls on most OpenAI-compatible servers.
-    // Phase 2+: no tools, schema enforced, so the answer is guaranteed to be
-    // one of the legal moves.
-    const allowTools = attempt === 0 && tools.length > 0;
-    const useSchema = llm.structuredOutput !== "off" && !allowTools;
-    let content = "";
+    emit({ type: "phase", phase: "thinking" });
+    let withTools = attempt === 0 && tools.length > 0;
+    let rounds = 0;
+    let content: string;
 
-    // --- tool loop -----------------------------------------------------------
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      emit({ type: "phase", phase: round === 0 ? "thinking" : "tools" });
-
-      const result = await streamCompletion({
-        connection: req.connection,
-        model: llm.model,
-        messages,
-        temperature: llm.temperature,
-        maxTokens: llm.maxTokens,
-        reasoning: llm.reasoning,
-        deadline,
-        tools: allowTools ? tools : undefined,
-        responseFormat: useSchema
-          ? moveSchema(req.legalMoves, llm.commentaryLanguage || "English")
-          : undefined,
-        signal,
-        onReasoning: (delta) => emit({ type: "reasoning", delta }),
-      });
-
+    while (true) {
+      const result = await complete(withTools);
+      if (signal.aborted) return;
       addUsage(usage, result.usage);
       content = result.content;
+      if (!result.toolCalls.length && result.finishReason !== "tool_calls") break;
 
-      if (!result.toolCalls.length || toolCallsUsed >= MAX_TOOL_CALLS) break;
-
-      messages.push({
-        role: "assistant",
-        content: result.content || null,
-        tool_calls: result.toolCalls,
-      });
+      // A tool request is not a final answer, even if it also contains text.
+      content = "";
+      if (!withTools) break;
+      rounds++;
+      const ids = new Set<string>();
+      const calls = [];
       for (const call of result.toolCalls) {
-        if (toolCallsUsed >= MAX_TOOL_CALLS) break;
-        const started = Date.now();
-        const { result: toolResult, args } = await executeTool(call, { fen: req.fen });
-        toolCallsUsed += 1;
-        messages.push({
-          role: "tool",
-          tool_call_id: call.id,
-          name: call.function.name,
-          content: toolResult.content,
-        });
-        emit({
-          type: "tool",
-          trace: {
-            name: call.function.name,
-            summary: toolResult.summary,
-            ok: toolResult.ok,
-            ms: Date.now() - started,
-          },
-          args,
-        });
+        if (calls.length >= MAX_TOOL_CALLS - toolCallsUsed) break;
+        if (!call?.id || ids.has(call.id) || !toolNames.has(call.function?.name)) continue;
+        ids.add(call.id);
+        calls.push(call);
       }
-      continue;
+
+      if (calls.length) {
+        emit({ type: "phase", phase: "tools" });
+        // Send only the calls we will execute: the provider requires a result
+        // for every recorded call before any subsequent message.
+        messages.push({ role: "assistant", content: result.content || null, tool_calls: calls });
+        for (const call of calls) {
+          if (signal.aborted) return;
+          const started = Date.now();
+          const { result: toolResult, args } = await executeTool(call, { fen: req.fen, signal });
+          if (signal.aborted) return;
+          toolCallsUsed++;
+          messages.push({ role: "tool", tool_call_id: call.id, name: call.function.name, content: toolResult.content });
+          emit({
+            type: "tool",
+            trace: { name: call.function.name, summary: toolResult.summary, ok: toolResult.ok, ms: Date.now() - started },
+            args,
+          });
+        }
+      }
+      withTools = calls.length > 0 && rounds < MAX_TOOL_ROUNDS && toolCallsUsed < MAX_TOOL_CALLS;
+      if (!withTools) messages.push(finishPrompt("Tool lookup is finished. Make your decision now."));
     }
 
-    // --- validation ----------------------------------------------------------
     emit({ type: "phase", phase: "validating" });
-    const decision = parseDecision(content, req.legalMoves);
-
+    const decision = parseDecision(content, legal);
     if (decision) {
       emit({ type: "usage", usage });
-      emit({
-        type: "decision",
-        san: decision.san,
-        uci: decision.uci,
-        comment: decision.comment,
-      });
+      emit({ type: "decision", ...decision });
       return;
     }
 
-    // Feedback loop: tell the model exactly what was wrong.
-    messages.push({ role: "assistant", content: content || "(empty)" });
-    messages.push({
-      role: "user",
-      content: `Your previous answer could not be used: it did not contain a JSON object with a legal "move".
-Do not call tools anymore. Answer now, JSON only, with "move" copied character-for-character from this list:
-${req.legalMoves.map((m) => m.san).join(", ")}`,
-    });
+    if (attempt + 1 < MAX_ATTEMPTS) {
+      messages.push({ role: "assistant", content: content.slice(0, 1000) || "(no final move)" });
+      messages.push(finishPrompt("Your previous answer did not identify a legal move for this position."));
+    }
   }
 
   // --- last resort -----------------------------------------------------------
-  const fallback = heuristicMove(req.fen, req.legalMoves, plyOf(req.moveNumber, req.side));
   emit({ type: "usage", usage });
   emit({
     type: "decision",

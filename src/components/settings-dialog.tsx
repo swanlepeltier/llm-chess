@@ -14,6 +14,47 @@ import type { GameApi } from "@/hooks/use-game";
 import { Badge } from "@/components/ui";
 import { BookIcon } from "@/components/icons";
 
+const boards = [
+  ["royal", "Bleu roi", "Royal blue"],
+  ["sage", "Sauge", "Sage"],
+  ["walnut", "Noyer", "Walnut"],
+  ["slate", "Ardoise", "Slate"],
+  ["iris", "Iris", "Iris"],
+] as const;
+
+function Appearance() {
+  const { locale, theme, toggleTheme } = useApp();
+  const fr = locale === "fr";
+  const [selected, setSelected] = useState(() => document.documentElement.dataset.board ?? "royal");
+  return (
+    <section className="space-y-3 border-b border-line pb-5">
+      <div className="flex items-center justify-between">
+        <h3 className="font-semibold">{fr ? "Apparence" : "Appearance"}</h3>
+        <Button size="sm" onClick={toggleTheme} aria-pressed={theme === "dark"}>
+          {fr ? "Mode sombre" : "Dark mode"} · {theme === "dark" ? (fr ? "Activé" : "On") : (fr ? "Désactivé" : "Off")}
+        </Button>
+      </div>
+      <fieldset className="board-picker">
+        <legend className="mb-2 text-sm text-ink-soft">{fr ? "Thème du plateau" : "Board theme"}</legend>
+        <div className="grid grid-cols-2 gap-2 min-[400px]:grid-cols-3 sm:grid-cols-5">
+          {boards.map(([id, french, english]) => (
+            <button key={id} type="button" aria-pressed={selected === id}
+              className="rounded-lg border border-line py-2 text-xs font-medium hover:border-accent"
+              onClick={() => {
+                document.documentElement.dataset.board = id;
+                setSelected(id);
+                try { localStorage.setItem("llmchess.board", id); } catch { /* session only */ }
+              }}>
+              <span aria-hidden="true" className="board-swatch" data-board={id} />
+              {fr ? french : english}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+    </section>
+  );
+}
+
 export function SettingsDialog({
   open,
   onClose,
@@ -63,8 +104,7 @@ export function SettingsDialog({
     <Modal
       open={open}
       onClose={onClose}
-      title={t("settings.title")}
-      subtitle={t("settings.subtitle")}
+      title={t("nav.settings")}
       footer={
         <>
           <Button variant="secondary" onClick={test} disabled={loading}>
@@ -77,6 +117,8 @@ export function SettingsDialog({
       }
     >
       <div className="space-y-4">
+        <Appearance />
+        <h3 className="font-semibold">{t("settings.title")}</h3>
         <Field label={t("settings.baseUrl")}>
           <TextInput
             value={connection.baseUrl}

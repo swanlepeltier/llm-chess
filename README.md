@@ -6,12 +6,7 @@ you — and explains every move in a live commentary panel.
 
 > GPL-3.0 · Next.js 16 · TypeScript · Tailwind CSS 4 · chess.js
 
-![LLM CHESS — two engines playing, with evaluation lines](docs/screenshots/light.png)
-
-<p align="center">
-  <img src="docs/screenshots/dark.png" alt="LLM CHESS — dark theme" width="49%" />
-  <img src="docs/screenshots/engines.png" alt="LLM CHESS — engines panel" width="49%" />
-</p>
+![Stockfish review of a missed mate threat](docs/screenshots/review.png)
 
 ## Why this exists
 
@@ -66,7 +61,7 @@ npm run kb:build
 npm run dev
 ```
 
-Open <http://localhost:3000>, click **Connection** and fill in:
+Open <http://localhost:3000>. Use **Settings** for your connection and **Players & bots** to choose a model:
 
 | Field    | Example                               |
 | -------- | ------------------------------------- |
@@ -82,9 +77,23 @@ Pick a preset (**You vs model**, **Model vs model**, **You vs engine**, **Two
 players**) and play. Use **Take back** to undo a move, **Flip** to change the
 view, **Copy PGN** to export the game.
 
-To play a classic engine, open the **Engines** panel (the chip icon in the
-header), download one, then pick it in a player card — see
+To play a classic engine, open **Engines** in the sidebar,
+download one, then pick it in a player card. See
 [Chess engines](#chess-engines).
+
+### Learn and review
+
+Install Stockfish in **Engines**. In **Learn**, start a guided game, paste a single PGN, or open a game from **History**. The last 100 locally played games are kept in this browser, not synced. Download a PGN before clearing browser data.
+
+- **Analyze game** evaluates positions sequentially. Select a move to return to the position before it. Click a line to step through it, or try your own move without changing the score sheet. Scores are from White's perspective. Grades estimate changes in evaluation, not an official accuracy metric.
+- **Go deeper** increases the search budget. Review uses 350 ms per position; deeper searches, guided replies and coach requests use 1.8 s. Stockfish has no Elo handicap. The search is time-limited and its assessment can change.
+- **Coach** needs an OpenAI-compatible model. Only Stockfish supplies playable lines. The coach receives the position, recent moves, engine lines and chat context to explain them. Its prose can still be wrong. Review and guided play work without an LLM.
+
+### Playing styles and draws
+
+Choose Compass, Spark or Mason independently for each model. Each profile changes move ranking and commentary instructions. Invalid answers get up to two correction attempts before a marked fallback.
+
+Threefold repetition and 50 moves without a capture or pawn move allow a claim, including by declaring an intended move. Human auto-claim is optional. Bots claim automatically. Fivefold repetition and 75 moves end the game automatically, with checkmate taking priority.
 
 ## How a move is decided
 
@@ -154,7 +163,7 @@ the repo heavy and the licence story muddy. Instead the app carries a *catalog*
 right one for your machine when you ask for it:
 
 ```text
-Engines panel (header chip icon)
+Engines panel (sidebar)
    ├─ GET  /api/engine          catalog + installed state + install dir
    ├─ POST /api/engine/install  download → unpack → probe (`uci` → `uciok`)
    └─ DELETE /api/engine?id=…   remove it from the disk

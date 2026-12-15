@@ -9,6 +9,7 @@ import { readTheory, searchTheory } from "@/lib/knowledge";
 import type { ProviderToolCall, ToolDefinition } from "./openai";
 export interface ToolContext {
   fen: string;
+  signal?: AbortSignal;
 }
 
 export interface ToolResult {
@@ -87,7 +88,8 @@ export function toolsFor(options: { docsAccess: boolean; openingBook: boolean })
 
 function parseArgs(call: ProviderToolCall): Record<string, unknown> {
   try {
-    return JSON.parse(call.function.arguments || "{}") as Record<string, unknown>;
+    const args: unknown = JSON.parse(call.function.arguments || "{}");
+    return args && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : {};
   } catch {
     return {};
   }
@@ -137,7 +139,7 @@ export async function executeTool(
       }
       case "get_opening_book": {
         const fen = typeof args.fen === "string" && args.fen.includes("/") ? args.fen : ctx.fen;
-        result = await openingBook(fen);
+        result = await openingBook(fen, ctx.signal);
         break;
       }
       default:
@@ -163,10 +165,11 @@ interface ExplorerMove {
   averageRating?: number;
 }
 
-async function openingBook(fen: string): Promise<ToolResult> {
+async function openingBook(fen: string, signal?: AbortSignal): Promise<ToolResult> {
+  const timeout = AbortSignal.timeout(9_000);
   const url = `https://explorer.lichess.ovh/masters?topGames=0&moves=6&fen=${encodeURIComponent(fen)}`;
   const res = await fetch(url, {
-    signal: AbortSignal.timeout(9_000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     headers: { Accept: "application/json" },
   });
   if (!res.ok) {

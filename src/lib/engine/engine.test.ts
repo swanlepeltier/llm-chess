@@ -1,7 +1,9 @@
+import { Chess } from "chess.js";
 import { describe, expect, it } from "vitest";
+import { START_FEN } from "@/lib/chess";
 import { ENGINE_MANIFEST } from "./manifest";
-import { maxDownloadBytes } from "./store";
-import { engineEnv } from "./uci";
+import { installedBinary, maxDownloadBytes } from "./store";
+import { engineEnv, searchBestMove } from "./uci";
 
 describe("engineEnv", () => {
   it("does not forward server secrets to engine binaries", () => {
@@ -32,4 +34,12 @@ describe("engine manifest", () => {
     ).filter(({ asset }) => asset.sha256 && !/^[a-f0-9]{64}$/.test(asset.sha256));
     expect(missing).toEqual([]);
   });
+});
+
+const stockfish = installedBinary("stockfish");
+it.skipIf(!stockfish)("searches after the supplied UCI history, not the start FEN", async () => {
+  const result = await searchBestMove(stockfish!, START_FEN, { movetime: 100 }, undefined, ["e2e4"]);
+  const afterWhiteMove = new Chess();
+  afterWhiteMove.move("e4");
+  expect(afterWhiteMove.moves({ verbose: true }).map((move) => move.lan)).toContain(result.bestmove);
 });

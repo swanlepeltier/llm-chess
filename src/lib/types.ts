@@ -25,6 +25,8 @@ export type StructuredOutputMode = "auto" | "on" | "off";
 
 /** Per-player model configuration, editable in the sidebar. */
 export interface LlmConfig {
+  /** Optional for settings saved before playing personalities were added. */
+  persona?: import("./personas").PersonaId;
   /** Provider model id, e.g. `anthropic/claude-sonnet-5`, `gpt-5-mini`, `qwen3-32b`. */
   model: string;
   temperature: number;
@@ -152,6 +154,11 @@ export interface GameStatus {
   /** Human readable reason (`checkmate`, `stalemate`, …). */
   reason: string;
   inCheck: boolean;
+  /** Available to the side to move. An intended move is declared, not played. */
+  drawClaims?: {
+    reason: "threefold-repetition" | "fifty-moves";
+    move?: Pick<LegalMove, "san" | "uci">;
+  }[];
 }
 
 export interface Usage {
@@ -184,6 +191,8 @@ export interface ChatEntry {
   elapsedMs?: number;
   /** Filled when a classic engine (not a model) played the move. */
   engine?: EngineReport;
+  /** The model turn used a fallback move. */
+  fallback?: boolean;
   /** True when the user stopped the turn before it produced a move. */
   stopped?: boolean;
   state: "streaming" | "done" | "error";

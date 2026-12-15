@@ -21,3 +21,26 @@ export function rewindGame(moves: MoveRecord[], entries: ChatEntry[], plies: num
     fen: sliced.at(-1)?.fenAfter ?? START_FEN,
   };
 }
+
+/** Only the currently owned request may update the board or release its slot. */
+export function createTurnTracker() {
+  let active: AbortController | null = null;
+  return {
+    start() {
+      if (active) return null;
+      active = new AbortController();
+      return active;
+    },
+    owns(turn: AbortController) {
+      return active === turn && !turn.signal.aborted;
+    },
+    finish(turn: AbortController) {
+      if (active === turn) active = null;
+    },
+    cancel() {
+      const turn = active;
+      active = null;
+      turn?.abort();
+    },
+  };
+}

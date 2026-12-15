@@ -9,6 +9,7 @@
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import path from "node:path";
+import { isUciMove } from "./position";
 import type { EngineSearchOptions } from "./types";
 
 export interface UciOption {
@@ -28,6 +29,7 @@ export interface UciIdentity {
 
 export interface EngineInfoLine {
   depth?: number;
+  multipv?: number;
   seldepth?: number;
   score?: { type: "cp" | "mate"; value: number };
   nodes?: number;
@@ -62,6 +64,9 @@ function parseInfo(line: string): EngineInfoLine {
       case "seldepth":
         info.seldepth = Number(tokens[++i]);
         break;
+      case "multipv":
+        info.multipv = Number(tokens[++i]);
+        break;
       case "nodes":
         info.nodes = Number(tokens[++i]);
         break;
@@ -93,8 +98,6 @@ function parseInfo(line: string): EngineInfoLine {
 interface Session {
   child: ChildProcessWithoutNullStreams;
   stderr: string;
-  /** Newline-delimited stdout lines, consumed by `waitFor`. */
-  lines: string[];
   waiters: { predicate: (line: string) => boolean; resolve: (line: string) => void }[];
   onLine: (line: string) => void;
   closed: boolean;
@@ -132,7 +135,6 @@ function open(binary: string): Session {
   const session: Session = {
     child,
     stderr: "",
-    lines: [],
     waiters: [],
     onLine: () => {},
     closed: false,
@@ -163,7 +165,8 @@ function open(binary: string): Session {
   child.stderr.on("data", (chunk: string) => {
     if (session.stderr.length < 4000) session.stderr += chunk;
   });
-  child.on("exit", () => {
+  child.stdin.on("error", () => { /* The engine closed its input. */ });
+  child.on("close", () => {
     session.closed = true;
     // Unblock every pending waiter so callers fail fast instead of hanging.
     const pending = session.waiters.splice(0);
@@ -245,7 +248,7 @@ export async function probeEngine(binary: string, timeoutMs = 12_000): Promise<U
   close(session);
   if (!ok) {
     throw new Error(
-      session.stderr.trim() || "The engine did not answer `uci` — is the binary executable on this machine?",
+      session.stderr.trim() || "The engine did not answer `uci`. Is the binary executable on this machine?",
     );
   }
   return identity;
@@ -260,18 +263,62 @@ export async function searchBestMove(
   fen: string,
   options: EngineSearchOptions,
   signal?: AbortSignal,
+  moves: readonly string[] = [],
 ): Promise<SearchResult> {
-  const session = open(binary);
   let info: EngineInfoLine = { pv: [] };
-
-  session.onLine = (line) => {
-    if (!line.startsWith("info ") || !line.includes(" pv ")) return;
-    // Bound lines carry a partial search; the last full-depth line is the real
-    // principal variation.
-    if (line.includes(" upperbound ") || line.includes(" lowerbound ")) return;
-    const parsed = parseInfo(line);
-    if (parsed.pv.length === 0) return;
+  const result = await runSearch(binary, fen, moves, options, 1, (parsed) => {
     if (!info.depth || (parsed.depth ?? 0) >= info.depth) info = parsed;
+  }, signal);
+  if (!isUciMove(result.bestmove)) throw new Error("The engine returned no move (game over?).");
+  return { ...result, info };
+}
+
+/** A complete MultiPV snapshot, not a mixture of depths from an interrupted iteration. */
+export async function searchStockfishLines(
+  binary: string,
+  fen: string,
+  moves: readonly string[],
+  expectedLines: number,
+  deep: boolean,
+  signal?: AbortSignal,
+): Promise<EngineInfoLine[]> {
+  const deadline = AbortSignal.timeout(8_000);
+  const searchSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  let pending: EngineInfoLine[] = [];
+  let complete: EngineInfoLine[] = [];
+  await runSearch(binary, fen, moves, { movetime: deep ? 1_800 : 350 }, 3, (info) => {
+    const rank = info.multipv ?? 1;
+    if (rank === 1) pending = [];
+    if (!info.score || !Number.isInteger(info.depth) || (info.depth ?? 0) < 1 ||
+      rank !== pending.length + 1 || (rank > 1 && info.depth !== pending[0].depth)) return;
+    pending.push(info);
+    if (pending.length === expectedLines && (info.depth ?? 0) >= (complete[0]?.depth ?? 0) &&
+      new Set(pending.map((line) => line.pv[0])).size === expectedLines) {
+      complete = pending.slice();
+    }
+  }, searchSignal);
+  if (!complete.length) throw new Error("Stockfish returned no complete analysis.");
+  return complete;
+}
+
+async function runSearch(
+  binary: string,
+  fen: string,
+  moves: readonly string[],
+  options: EngineSearchOptions,
+  multipv: number,
+  onInfo: (info: EngineInfoLine) => void,
+  signal?: AbortSignal,
+): Promise<Omit<SearchResult, "info">> {
+  signal?.throwIfAborted();
+  const command = positionCommand(fen, moves);
+  const session = open(binary);
+  session.onLine = (line) => {
+    if (!line.startsWith("info ") || line.startsWith("info string ") || !line.includes(" pv ")) return;
+    const parsed = parseInfo(line);
+    const bounded = line.includes(" upperbound ") || line.includes(" lowerbound ");
+    if (!bounded && parsed.pv.length) onInfo(parsed);
+    else if (multipv > 1 && parsed.multipv === 1) onInfo({ ...parsed, score: undefined });
   };
 
   const abort = () => {
@@ -293,13 +340,14 @@ export async function searchBestMove(
     } else {
       send(session, "setoption name UCI_LimitStrength value false");
     }
-    send(session, "setoption name MultiPV value 1");
+    if (multipv > 1) send(session, "setoption name Skill Level value 20");
+    send(session, `setoption name MultiPV value ${multipv}`);
     send(session, "isready");
     const ready = await waitFor(session, (line) => line.trim() === "readyok", 12_000);
     if (!ready) throw new Error(session.stderr.trim() || "The engine did not become ready.");
 
     send(session, "ucinewgame");
-    send(session, `position fen ${fen}`);
+    send(session, command);
     const movetime = clamp(options.movetime ?? 1200, 50, 60_000);
     const depth = clamp(options.depth ?? 0, 0, 60);
     send(session, depth > 0 ? `go depth ${depth}` : `go movetime ${movetime}`);
@@ -308,12 +356,14 @@ export async function searchBestMove(
     if (!answer) throw new Error("The engine did not return a move.");
 
     const [, bestmove, , ponder] = answer.split(/\s+/);
-    if (!bestmove || bestmove === "(none)") {
-      throw new Error("The engine returned no move (game over?).");
-    }
-    return { bestmove, ponder, info, stderr: session.stderr };
+    return { bestmove, ponder, stderr: session.stderr };
   } finally {
     signal?.removeEventListener("abort", abort);
     close(session);
   }
+}
+
+function positionCommand(fen: string, moves: readonly string[]): string {
+  if (/[^\x20-\x7e]/.test(fen) || !moves.every(isUciMove)) throw new Error("Invalid UCI position.");
+  return `position fen ${fen}${moves.length ? ` moves ${moves.join(" ")}` : ""}`;
 }

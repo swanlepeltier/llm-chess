@@ -8,10 +8,11 @@
  * state. The loop is driven by an effect, so any source of moves (human click,
  * model answer, load) advances the game the same way.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   START_FEN,
   applyMove,
+  claimedDraw,
   kingSquare,
   legalMoves,
   moveNumber,
@@ -39,7 +40,7 @@ import type {
   Usage,
 } from "@/lib/types";
 import { DEFAULT_ENGINE_ID } from "@/lib/engine/manifest";
-import { rewindGame } from "@/lib/game-history";
+import { createTurnTracker, rewindGame } from "@/lib/game-history";
 import { uid } from "@/lib/utils";
 import { commentaryLanguageFor, translate, type Locale } from "@/lib/i18n";
 import type { BoardMove } from "@/components/board";
@@ -58,6 +59,8 @@ export interface Settings {
   /** Optional token required by `LLM_CHESS_ACCESS_TOKEN` on self-hosted servers. */
   accessToken: string;
   players: Record<Side, PlayerConfig>;
+  /** People opt in to auto-claims. Bots always claim. */
+  autoClaimDraw?: boolean;
 }
 
 /** Live state of one engine download, mirrored in the UI. */
@@ -95,6 +98,7 @@ export function defaultSettings(locale: Locale, model = ""): Settings {
   return {
     connection: { baseUrl: "https://openrouter.ai/api/v1", apiKey: "" },
     accessToken: "",
+    autoClaimDraw: false,
     players: {
       w: {
         kind: "human",
@@ -124,6 +128,7 @@ function normalizeSettings(stored: Settings): Settings {
   return {
     connection: { ...fallback.connection, ...(stored.connection ?? {}) },
     accessToken: stored.accessToken ?? "",
+    autoClaimDraw: stored.autoClaimDraw === true,
     players: {
       w: side(stored.players?.w, fallback.players.w),
       b: side(stored.players?.b, fallback.players.b),
@@ -131,6 +136,7 @@ function normalizeSettings(stored: Settings): Settings {
   };
 }
 interface GameState {
+  generation: number;
   fen: string;
   moves: MoveRecord[];
   status: GameStatus;
@@ -143,6 +149,7 @@ interface GameState {
 }
 
 const initialState: GameState = {
+  generation: 0,
   fen: START_FEN,
   moves: [],
   status: statusOf(START_FEN),
@@ -153,6 +160,14 @@ const initialState: GameState = {
   flipped: false,
   error: null,
 };
+
+type DrawClaim = NonNullable<GameStatus["drawClaims"]>[number];
+
+function stoppedEntries(entries: ChatEntry[]): ChatEntry[] {
+  return entries.map((entry) => entry.state === "streaming"
+    ? { ...entry, state: "done", stopped: true }
+    : entry);
+}
 
 export type Preset =
   | "llmVsLlm"
@@ -174,15 +189,22 @@ export function useGame(locale: Locale) {
   const [state, setState] = useState<GameState>(initialState);
 
   const stateRef = useRef(state);
-  stateRef.current = state;
+  const updateState = useCallback((update: (previous: GameState) => GameState) => {
+    // Controls and async callbacks see the latest board even before React renders.
+    const next = update(stateRef.current);
+    stateRef.current = next;
+    setState(next);
+  }, []);
   const settingsRef = useRef(settings);
-  settingsRef.current = settings;
   const localeRef = useRef(locale);
-  localeRef.current = locale;
+  useLayoutEffect(() => {
+    settingsRef.current = settings;
+    localeRef.current = locale;
+  }, [settings, locale]);
   const hintRef = useRef("");
-  const inFlight = useRef<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
-  const gameId = useRef(0);
+  const [turns] = useState(createTurnTracker);
+
+  useEffect(() => () => turns.cancel(), [turns]);
 
   /** Extra header for servers protected by `LLM_CHESS_ACCESS_TOKEN`. */
   const authHeaders = useCallback((): Record<string, string> => {
@@ -201,9 +223,11 @@ export function useGame(locale: Locale) {
       /* corrupt storage is not fatal */
     }
 
-    fetch("/api/config")
+    const controller = new AbortController();
+    fetch("/api/config", { signal: controller.signal })
       .then((res) => res.json() as Promise<ServerConfig>)
       .then((config) => {
+        if (controller.signal.aborted) return;
         setServer(config);
         const next = stored ?? defaultSettings(localeRef.current, config.defaultModel);
         if (!stored && config.defaultBaseUrl) next.connection.baseUrl = config.defaultBaseUrl;
@@ -211,9 +235,11 @@ export function useGame(locale: Locale) {
         setHydrated(true);
       })
       .catch(() => {
+        if (controller.signal.aborted) return;
         setSettings(stored ?? defaultSettings(localeRef.current));
         setHydrated(true);
       });
+    return () => controller.abort();
   }, []);
 
   useEffect(() => {
@@ -224,14 +250,6 @@ export function useGame(locale: Locale) {
       /* private mode */
     }
   }, [settings, hydrated]);
-
-  // Warm the model list once the connection is known (ignored when unreachable).
-  useEffect(() => {
-    if (!hydrated || !server) return;
-    if (!server.serverKeyConfigured && !settings.connection.apiKey) return;
-    void refreshModels();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, server?.serverKeyConfigured, settings.accessToken]);
 
   /* ------------------------------------------------------------- settings */
 
@@ -260,6 +278,10 @@ export function useGame(locale: Locale) {
     setSettings((prev) => ({ ...prev, accessToken }));
   }, []);
 
+  const setAutoClaimDraw = useCallback((autoClaimDraw: boolean) => {
+    setSettings((prev) => ({ ...prev, autoClaimDraw }));
+  }, []);
+
   const updateEngine = useCallback((side: Side, patch: Partial<EngineConfig>) => {
     setSettings((prev) => ({
       ...prev,
@@ -286,6 +308,12 @@ export function useGame(locale: Locale) {
       setModelsError(error instanceof Error ? error.message : String(error));
     }
   }, [authHeaders]);
+
+  // Warm the model list once the connection is known (ignored when unreachable).
+  const canListModels = Boolean(server && (server.serverKeyConfigured || settings.connection.apiKey));
+  useEffect(() => {
+    if (hydrated && canListModels) void refreshModels();
+  }, [hydrated, canListModels, settings.accessToken, refreshModels]);
 
   /* --------------------------------------------------------------- engines */
 
@@ -429,18 +457,10 @@ export function useGame(locale: Locale) {
 
   /* ------------------------------------------------------------ LLM turns */
 
-  const patchEntry = useCallback((id: string, patch: Partial<ChatEntry>) => {
-    setState((prev) => ({
-      ...prev,
-      entries: prev.entries.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)),
-    }));
-  }, []);
-
   const playTurn = useCallback(
     async (fen: string, side: Side) => {
-      if (inFlight.current) return;
-      const turnId = gameId.current;
-      inFlight.current = fen;
+      const controller = turns.start();
+      if (!controller) return;
 
       const player = settingsRef.current.players[side];
       const entryId = uid("entry");
@@ -456,10 +476,7 @@ export function useGame(locale: Locale) {
         tools: [],
         state: "streaming",
       };
-      setState((prev) => ({ ...prev, thinking: true, error: null, entries: [...prev.entries, entry] }));
-
-      const controller = new AbortController();
-      abortRef.current = controller;
+      updateState((prev) => ({ ...prev, thinking: true, error: null, entries: [...prev.entries, entry] }));
 
       const recentComments = stateRef.current.entries
         .filter((e) => e.state === "done" && e.text)
@@ -486,6 +503,7 @@ export function useGame(locale: Locale) {
           body: JSON.stringify(request),
           signal: controller.signal,
         });
+        if (!turns.owns(controller)) return;
 
         if (!response.ok || !response.body) {
           const detail = (await response.json().catch(() => ({ error: response.statusText }))) as {
@@ -508,7 +526,7 @@ export function useGame(locale: Locale) {
         const handle = (event: AgentEvent) => {
           switch (event.type) {
             case "reasoning":
-              setState((prev) => ({
+              updateState((prev) => ({
                 ...prev,
                 entries: prev.entries.map((e) =>
                   e.id === entryId ? { ...e, reasoning: e.reasoning + event.delta } : e,
@@ -516,7 +534,7 @@ export function useGame(locale: Locale) {
               }));
               break;
             case "tool":
-              setState((prev) => ({
+              updateState((prev) => ({
                 ...prev,
                 entries: prev.entries.map((e) =>
                   e.id === entryId ? { ...e, tools: [...e.tools, event.trace] } : e,
@@ -539,6 +557,7 @@ export function useGame(locale: Locale) {
 
         while (true) {
           const { done, value } = await reader.read();
+          if (!turns.owns(controller)) return;
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
           let boundary = buffer.indexOf("\n\n");
@@ -562,9 +581,6 @@ export function useGame(locale: Locale) {
         const elapsedMs = Math.round(performance.now() - startedAt);
         if (collected.error) throw new Error(collected.error);
         if (!collected.decision) throw new Error("The model did not return a move.");
-        // A new game started while this request was in flight: drop the answer.
-        if (gameId.current !== turnId) return;
-
         const chosen = collected.decision;
         const applied = applyMove(fen, chosen.uci);
         if (!applied) throw new Error(`Illegal move received: ${chosen.uci}`);
@@ -574,7 +590,7 @@ export function useGame(locale: Locale) {
           applied.san,
         ]);
 
-        setState((prev) => ({
+        updateState((prev) => ({
           ...prev,
           fen: applied.fen,
           moves: [
@@ -589,7 +605,7 @@ export function useGame(locale: Locale) {
             },
           ],
           status: finalStatus,
-          activeSide: finalStatus.over ? side : side === "w" ? "b" : "w",
+          activeSide: sideToMove(applied.fen),
           thinking: false,
           entries: prev.entries.map((e) =>
             e.id === entryId
@@ -599,47 +615,46 @@ export function useGame(locale: Locale) {
                   text: chosen.comment,
                   san: applied.san,
                   usage: collected.usage,
+                  fallback: chosen.fallback,
                   elapsedMs,
                 }
               : e,
           ),
         }));
       } catch (error) {
-        const aborted = controller.signal.aborted;
-        setState((prev) => ({
+        if (!turns.owns(controller)) return;
+        const message = error instanceof Error ? error.message : String(error);
+        updateState((prev) => ({
           ...prev,
           thinking: false,
-          error: aborted ? null : error instanceof Error ? error.message : String(error),
+          error: message,
           entries: prev.entries.map((e) =>
             e.id === entryId
               ? {
                   ...e,
-                  state: aborted ? "done" : "error",
-                  stopped: aborted || undefined,
-                  text: aborted ? "" : error instanceof Error ? error.message : String(error),
+                  state: "error",
+                  text: message,
                   elapsedMs: Math.round(performance.now() - startedAt),
                 }
               : e,
           ),
         }));
       } finally {
-        if (abortRef.current === controller) abortRef.current = null;
-        inFlight.current = null;
+        turns.finish(controller);
       }
     },
-    [authHeaders],
+    [authHeaders, turns, updateState],
   );
 
   /* -------------------------------------------------------- engine turns */
 
   /**
-   * One turn from a classic engine: a single POST, no streaming — the server
+   * One turn from a classic engine: a single POST, no streaming. The server
    * spawns the binary, searches, and answers `bestmove` plus its info line.
    */
   const playEngineTurn = useCallback(async (fen: string, side: Side) => {
-    if (inFlight.current) return;
-    const turnId = gameId.current;
-    inFlight.current = fen;
+    const controller = turns.start();
+    if (!controller) return;
     const entryId = uid("entry");
     const startedAt = performance.now();
 
@@ -653,10 +668,7 @@ export function useGame(locale: Locale) {
       tools: [],
       state: "streaming",
     };
-    setState((prev) => ({ ...prev, thinking: true, error: null, entries: [...prev.entries, entry] }));
-
-    const controller = new AbortController();
-    abortRef.current = controller;
+    updateState((prev) => ({ ...prev, thinking: true, error: null, entries: [...prev.entries, entry] }));
 
     const request: EngineMoveRequest = {
       fen,
@@ -674,10 +686,10 @@ export function useGame(locale: Locale) {
       const json = (await response.json().catch(() => ({ error: response.statusText }))) as
         | EngineMoveResponse
         | { error?: string };
+      if (!turns.owns(controller)) return;
       if (!response.ok) throw new Error("error" in json && json.error ? json.error : `HTTP ${response.status}`);
 
       const answer = json as EngineMoveResponse;
-      if (gameId.current !== turnId) return;
 
       const applied = applyMove(fen, answer.uci);
       if (!applied) throw new Error(`Illegal move received: ${answer.uci}`);
@@ -687,7 +699,7 @@ export function useGame(locale: Locale) {
       ]);
       const elapsedMs = Math.round(performance.now() - startedAt);
 
-      setState((prev) => ({
+      updateState((prev) => ({
         ...prev,
         fen: applied.fen,
         moves: [
@@ -702,7 +714,7 @@ export function useGame(locale: Locale) {
           },
         ],
         status: finalStatus,
-        activeSide: finalStatus.over ? side : side === "w" ? "b" : "w",
+        activeSide: sideToMove(applied.fen),
         thinking: false,
         entries: prev.entries.map((e) =>
           e.id === entryId
@@ -711,40 +723,56 @@ export function useGame(locale: Locale) {
         ),
       }));
     } catch (error) {
-      const aborted = controller.signal.aborted;
-      setState((prev) => ({
+      if (!turns.owns(controller)) return;
+      const message = error instanceof Error ? error.message : String(error);
+      updateState((prev) => ({
         ...prev,
         thinking: false,
-        error: aborted ? null : error instanceof Error ? error.message : String(error),
+        error: message,
         entries: prev.entries.map((e) =>
           e.id === entryId
             ? {
                 ...e,
-                state: aborted ? "done" : "error",
-                stopped: aborted || undefined,
-                text: aborted ? "" : error instanceof Error ? error.message : String(error),
+                state: "error",
+                text: message,
                 elapsedMs: Math.round(performance.now() - startedAt),
               }
             : e,
         ),
       }));
     } finally {
-      if (abortRef.current === controller) abortRef.current = null;
-      inFlight.current = null;
+      turns.finish(controller);
     }
-  }, [authHeaders]);
+  }, [authHeaders, turns, updateState]);
 
-  /** Auto-play: whenever a non-human is to move, play. Guarded against double effect runs. */
-  useEffect(() => {
+  const claimDraw = useCallback((reason: DrawClaim["reason"], uci?: string) => {
+    const current = stateRef.current;
+    if (current.thinking || settingsRef.current.players[current.activeSide].kind !== "human") return;
+    const status = claimedDraw(current.status, reason, uci);
+    if (status) updateState((prev) => ({ ...prev, status, paused: false, error: null }));
+  }, [updateState]);
+
+  const advanceTurn = useCallback(() => {
     if (!hydrated) return;
     const current = stateRef.current;
-    if (current.status.over || current.paused) return;
-    const player = settingsRef.current.players[current.activeSide];
-    if (player.kind === "human") return;
-    if (inFlight.current === current.fen) return;
+    if (current.status.over || current.paused || current.thinking) return;
+    const config = settingsRef.current;
+    const player = config.players[current.activeSide];
+    const claim = current.status.drawClaims?.[0];
+    if (claim && (player.kind !== "human" || config.autoClaimDraw)) {
+      const status = claimedDraw(current.status, claim.reason, claim.move?.uci);
+      if (status) updateState((prev) => ({ ...prev, status, error: null }));
+      return;
+    }
+    // A failure is retried explicitly, never by a render or settings change.
+    if (current.error) return;
     if (player.kind === "engine") void playEngineTurn(current.fen, current.activeSide);
-    else void playTurn(current.fen, current.activeSide);
-  }, [hydrated, state.fen, state.status.over, state.activeSide, state.paused, settings.players, playTurn, playEngineTurn]);
+    else if (player.kind === "llm") void playTurn(current.fen, current.activeSide);
+  }, [hydrated, playTurn, playEngineTurn, updateState]);
+
+  useEffect(() => {
+    advanceTurn();
+  }, [advanceTurn, state.moves, state.paused, settings.players, settings.autoClaimDraw]);
 
   /* ---------------------------------------------------------- human moves */
 
@@ -761,7 +789,7 @@ export function useGame(locale: Locale) {
       ...current.moves.map((move) => move.san),
       applied.san,
     ]);
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       fen: applied.fen,
       paused: false,
@@ -777,86 +805,86 @@ export function useGame(locale: Locale) {
         },
       ],
       status,
-      activeSide: status.over ? prev.activeSide : prev.activeSide === "w" ? "b" : "w",
+      activeSide: sideToMove(applied.fen),
       error: null,
     }));
-  }, []);
+  }, [updateState]);
 
   /* ------------------------------------------------------------- controls */
 
   const newGame = useCallback(() => {
-    abortRef.current?.abort();
-    gameId.current += 1;
-    inFlight.current = null;
-    setState({ ...initialState, flipped: stateRef.current.flipped });
-  }, []);
+    turns.cancel();
+    hintRef.current = "";
+    // A new moves array also restarts a bot on the same opening FEN.
+    updateState((prev) => ({ ...initialState, generation: prev.generation + 1, moves: [], flipped: prev.flipped }));
+  }, [turns, updateState]);
 
   const takeBack = useCallback(() => {
     const current = stateRef.current;
     if (current.moves.length === 0) return;
-    // Abort a turn in flight and still rewind: the aborted response is dropped
-    // by the gameId guard, so the board cannot be left waiting forever.
-    abortRef.current?.abort();
+    turns.cancel();
+    hintRef.current = "";
     const automated = Object.values(settingsRef.current.players).some((p) => p.kind !== "human");
     const plies = automated && current.moves.length >= 2 ? 2 : 1;
     const rewound = rewindGame(current.moves, current.entries, plies);
     const nextSide = sideToMove(rewound.fen);
     const nextPlayer = settingsRef.current.players[nextSide];
-    gameId.current += 1;
-    inFlight.current = null;
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       fen: rewound.fen,
       moves: rewound.moves,
       status: statusOf(rewound.fen, rewound.moves.map((move) => move.san)),
       activeSide: nextSide,
       thinking: false,
-      // Only pause when an automated player is actually to move; otherwise the
-      // Resume button would do nothing.
+      // Only pause when an automated player is actually to move.
       paused: nextPlayer.kind !== "human",
       error: null,
       entries: rewound.entries,
     }));
-  }, []);
+  }, [turns, updateState]);
 
   const stop = useCallback(() => {
-    abortRef.current?.abort();
-    setState((prev) => ({ ...prev, thinking: false, paused: true }));
-  }, []);
+    if (stateRef.current.status.over) return;
+    turns.cancel();
+    updateState((prev) => ({ ...prev, thinking: false, paused: true, entries: stoppedEntries(prev.entries) }));
+  }, [turns, updateState]);
 
   const resume = useCallback(() => {
-    setState((prev) => ({ ...prev, paused: false, error: null }));
-  }, []);
+    if (!stateRef.current.paused) return;
+    updateState((prev) => ({ ...prev, paused: false, error: null,
+      entries: prev.entries.at(-1)?.state === 'error' ? prev.entries.slice(0,-1) : prev.entries }));
+    advanceTurn();
+  }, [advanceTurn, updateState]);
 
   /** Re-run the failed turn (the last commentary bubble was an error). */
   const retry = useCallback(() => {
-    if (!hydrated) return;
     const current = stateRef.current;
-    if (current.status.over || current.paused) return;
-    const player = settingsRef.current.players[current.activeSide];
-    if (player.kind === "human") return;
-    inFlight.current = null;
-    setState((prev) => ({ ...prev, error: null, paused: false, entries: prev.entries.slice(0, -1) }));
-    if (player.kind === "engine") void playEngineTurn(current.fen, current.activeSide);
-    else void playTurn(current.fen, current.activeSide);
-  }, [playTurn, playEngineTurn]);
+    if (!hydrated || current.status.over || current.thinking) return;
+    if (current.entries.at(-1)?.state !== "error") return;
+    if (settingsRef.current.players[current.activeSide].kind === "human") return;
+    updateState((prev) => ({ ...prev, paused:false, error: null, entries: prev.entries.slice(0, -1) }));
+    advanceTurn();
+  }, [advanceTurn, hydrated, updateState]);
 
   const dismissError = useCallback(() => {
-    setState((prev) => ({ ...prev, error: null }));
-  }, []);
+    updateState((prev) => ({ ...prev, error: null, paused: settingsRef.current.players[prev.activeSide].kind !== 'human' }));
+  }, [updateState]);
 
   const flip = useCallback(() => {
-    setState((prev) => ({ ...prev, flipped: !prev.flipped }));
-  }, []);
+    updateState((prev) => ({ ...prev, flipped: !prev.flipped }));
+  }, [updateState]);
 
   const resign = useCallback((side?: Side) => {
-    abortRef.current?.abort();
-    setState((prev) => {
+    if (stateRef.current.status.over) return;
+    turns.cancel();
+    updateState((prev) => {
       const loser = side ?? prev.activeSide;
       return {
         ...prev,
         thinking: false,
         paused: false,
+        entries: stoppedEntries(prev.entries),
+        error: null,
         status: {
           over: true,
           result: loser === "w" ? "0-1" : "1-0",
@@ -865,7 +893,7 @@ export function useGame(locale: Locale) {
         },
       };
     });
-  }, []);
+  }, [turns, updateState]);
 
   const nudge = useCallback((hint: string) => {
     hintRef.current = hint;
@@ -877,13 +905,15 @@ export function useGame(locale: Locale) {
         state.moves,
         settings.players.w.label || "White",
         settings.players.b.label || "Black",
+        undefined,
+        state.status.result,
       ),
-    [state.moves, settings.players],
+    [state.moves, state.status.result, settings.players],
   );
 
   const checkSquare = useMemo(
-    () => (state.status.inCheck ? kingSquare(state.fen, state.activeSide) : null),
-    [state.fen, state.status.inCheck, state.activeSide],
+    () => (state.status.inCheck ? kingSquare(state.fen, sideToMove(state.fen)) : null),
+    [state.fen, state.status.inCheck],
   );
 
   const lastMove = state.moves.at(-1) ?? null;
@@ -891,6 +921,9 @@ export function useGame(locale: Locale) {
   return {
     state,
     settings,
+    hydrated,
+    claimDraw,
+    setAutoClaimDraw,
     server,
     models,
     modelsError,

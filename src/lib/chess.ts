@@ -60,26 +60,35 @@ export function applyMove(
   }
 }
 
-/**
- * Rebuild the game from its SAN history so history-dependent rules
- * (threefold repetition, fifty-move clock, insufficient material) work.
- * Falls back to the bare position when the history does not reproduce it.
- */
-function positionWithHistory(fen: string, history: string[]): Chess {
-  if (history.length === 0) return new Chess(fen);
-  const game = new Chess();
+type DrawClaim = NonNullable<GameStatus["drawClaims"]>[number];
+
+// chess.js emits an en passant square only when the capture is legal.
+const positionKey = (fen: string) => fen.split(" ").slice(0, 4).join(" ");
+const halfmoves = (fen: string) => Number(fen.split(" ")[4]);
+
+function repetitionCounts(fen: string, history: string[], startFen: string) {
+  const counts = new Map<string, number>();
+  const count = (position: string) => {
+    const key = positionKey(position);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  };
+  if (history.length === 0) return counts;
   try {
-    for (const san of history) game.move(san);
+    const game = new Chess(startFen);
+    count(game.fen());
+    for (const san of history) count(game.move(san).after);
+    // A different clock or move number also means this isn't the same history.
+    if (game.fen() === fen) return counts;
   } catch {
-    return new Chess(fen);
+    // An unrelated or invalid history must not create false claims.
   }
-  const position = (value: string) => value.split(" ").slice(0, 4).join(" ");
-  return position(game.fen()) === position(fen) ? game : new Chess(fen);
+  counts.clear();
+  return counts;
 }
 
-/** Result + reason, mirroring the PGN result field. */
-export function statusOf(fen: string, history: string[] = []): GameStatus {
-  const game = positionWithHistory(fen, history);
+/** Automatic results and the side to move's separate FIDE draw claims. */
+export function statusOf(fen: string, history: string[] = [], startFen = START_FEN): GameStatus {
+  const game = new Chess(fen);
   const inCheck = game.isCheck();
   if (game.isCheckmate()) {
     return {
@@ -95,16 +104,41 @@ export function statusOf(fen: string, history: string[] = []): GameStatus {
   if (game.isInsufficientMaterial()) {
     return { over: true, result: "1/2-1/2", reason: "insufficient-material", inCheck };
   }
-  if (game.isThreefoldRepetition()) {
-    return { over: true, result: "1/2-1/2", reason: "threefold-repetition", inCheck };
+  const canonicalFen = game.fen();
+  const counts = repetitionCounts(canonicalFen, history, startFen);
+  const occurrences = counts.get(positionKey(canonicalFen)) ?? 1;
+  const clock = halfmoves(canonicalFen);
+  if (occurrences >= 5) {
+    return { over: true, result: "1/2-1/2", reason: "fivefold-repetition", inCheck };
   }
-  if (game.isDrawByFiftyMoves()) {
-    return { over: true, result: "1/2-1/2", reason: "fifty-moves", inCheck };
+  if (clock >= 150) {
+    return { over: true, result: "1/2-1/2", reason: "seventy-five-moves", inCheck };
   }
-  if (game.isDraw()) {
-    return { over: true, result: "1/2-1/2", reason: "draw", inCheck };
+
+  const drawClaims: DrawClaim[] = [];
+  if (occurrences >= 3) drawClaims.push({ reason: "threefold-repetition" });
+  if (clock >= 100) drawClaims.push({ reason: "fifty-moves" });
+  const testRepetition = occurrences < 3 && [...counts.values()].some((count) => count >= 2);
+  if (testRepetition || clock === 99) {
+    for (const candidate of game.moves({ verbose: true })) {
+      const move = { san: candidate.san, uci: candidate.lan };
+      if (testRepetition && (counts.get(positionKey(candidate.after)) ?? 0) >= 2) {
+        drawClaims.push({ reason: "threefold-repetition", move });
+      }
+      if (clock === 99 && halfmoves(candidate.after) === 100) {
+        drawClaims.push({ reason: "fifty-moves", move });
+      }
+    }
   }
-  return { over: false, result: "*", reason: "playing", inCheck };
+  return { over: false, result: "*", reason: "playing", inCheck, ...(drawClaims.length ? { drawClaims } : {}) };
+}
+
+/** Validate a claim against the current position without playing the intended move. */
+export function claimedDraw(status: GameStatus, reason: DrawClaim["reason"], uci?: string): GameStatus | null {
+  if (status.over || !status.drawClaims?.some((claim) => claim.reason === reason && claim.move?.uci === uci)) {
+    return null;
+  }
+  return { over: true, result: "1/2-1/2", reason, inCheck: status.inCheck };
 }
 
 /** Build a PGN from the move list, adding a readable header block. */
@@ -113,15 +147,19 @@ export function toPgn(
   white: string,
   black: string,
   date = new Date(),
+  result?: GameStatus["result"],
 ): string {
-  const game = new Chess();
+  const startFen = moves[0]?.fenBefore ?? START_FEN;
+  const game = new Chess(startFen);
+  const history: string[] = [];
   for (const m of moves) {
     try {
-      game.move(m.san);
+      history.push(game.move(m.san).san);
     } catch {
       break;
     }
   }
+  const escapeTag = (label: string) => label.replace(/[\r\n]+/g, " ").replace(/[\\"]/g, "\\$&");
   game.header(
     "Event",
     "LLM CHESS",
@@ -132,13 +170,15 @@ export function toPgn(
       date.getDate(),
     ).padStart(2, "0")}`,
     "White",
-    white,
+    escapeTag(white),
     "Black",
-    black,
+    escapeTag(black),
     "Result",
-    statusOf(game.fen(), moves.map((move) => move.san)).result,
+    result ?? statusOf(game.fen(), history, startFen).result,
   );
-  return game.pgn();
+  const pgn = game.pgn();
+  // chess.js omits the header/movetext separator when no moves were played.
+  return history.length ? pgn : pgn.replace(/\n (\S+)$/, "\n\n$1");
 }
 
 /** Group moves in `[number, white, black]` rows for the move list UI. */

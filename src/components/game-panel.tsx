@@ -127,6 +127,49 @@ export function StatusBanner({ game }: { game: GameApi }) {
   );
 }
 
+function DrawClaimActions({ game }: { game: GameApi }) {
+  const { t } = useApp();
+  const [selected, setSelected] = useState("");
+  const claims = game.state.status.drawClaims ?? [];
+  const immediate = claims.filter((claim) => !claim.move);
+  const intended = claims.flatMap(({ reason, move }) => move ? [{ reason, move, id: `${reason}:${move.uci}` }] : []);
+  const chosen = intended.find((claim) => claim.id === selected);
+  if (claims.length === 0) return null;
+
+  return (
+    <div className="flex basis-full flex-wrap items-center gap-2">
+      {immediate.map(({ reason }) => (
+        <Button key={reason} variant="secondary" size="sm" onClick={() => game.claimDraw(reason)}>
+          {t(`rules.claim.${reason}`)}
+        </Button>
+      ))}
+      {intended.length > 0 ? (
+        <>
+          <select
+            aria-label={t("rules.intendedMove")}
+            className="min-w-0 rounded-lg border border-line bg-surface px-2 py-1.5 text-[12px] text-ink"
+            value={selected}
+            onChange={(event) => setSelected(event.target.value)}
+          >
+            <option value="">{t("rules.intendedMove")}</option>
+            {intended.map(({ reason, move, id }) => (
+              <option key={id} value={id}>{move.san} · {t(`rules.reason.${reason}`)}</option>
+            ))}
+          </select>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={!chosen}
+            onClick={() => chosen && game.claimDraw(chosen.reason, chosen.move.uci)}
+          >
+            {t("rules.claimIntended")}
+          </Button>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 export function GameControls({ game }: { game: GameApi }) {
   const { t } = useApp();
   const [copied, setCopied] = useState(false);
@@ -166,7 +209,7 @@ export function GameControls({ game }: { game: GameApi }) {
         variant="secondary"
         size="icon"
         onClick={game.takeBack}
-        disabled={game.state.moves.length === 0 || game.state.thinking}
+        disabled={game.state.moves.length === 0}
         title={t("nav.takeBack")}
         aria-label={t("nav.takeBack")}
       >
@@ -203,6 +246,22 @@ export function GameControls({ game }: { game: GameApi }) {
         >
           {t("nav.resign")}
         </Button>
+      ) : null}
+      {humanSides.length > 0 ? (
+        <label className="inline-flex items-center gap-2 px-1 text-[12px] text-muted">
+          <input
+            type="checkbox"
+            className="accent-accent"
+            checked={game.settings.autoClaimDraw ?? false}
+            disabled={!game.hydrated}
+            onChange={(event) => game.setAutoClaimDraw(event.target.checked)}
+          />
+          {t("rules.autoClaim")}
+        </label>
+      ) : null}
+      {game.hydrated && !game.state.status.over && !game.state.thinking && !game.settings.autoClaimDraw
+        && humanSides.includes(game.state.activeSide) ? (
+        <DrawClaimActions key={game.state.fen} game={game} />
       ) : null}
     </div>
   );
